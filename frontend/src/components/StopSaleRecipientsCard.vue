@@ -81,7 +81,11 @@
           <button type="button" class="btn-flat py-1 text-xs" :disabled="busy" @click="bulkSetActive(true)">Activate</button>
           <button type="button" class="btn-flat py-1 text-xs" :disabled="busy" @click="bulkSetActive(false)">Deactivate</button>
           <button type="button" class="rounded px-2 py-1 font-semibold text-rose-700 hover:bg-rose-100" :disabled="busy" @click="bulkDelete">Delete</button>
-          <button type="button" class="ml-auto font-semibold text-slate-500 hover:text-slate-900" @click="selected = new Set()">Clear selection</button>
+          <span v-if="busy" class="flex items-center gap-1.5 font-semibold text-slate-500">
+            <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-slate-300 border-t-app-accent"></span>
+            Working…
+          </span>
+          <button type="button" class="ml-auto font-semibold text-slate-500 hover:text-slate-900" :disabled="busy" @click="selected = new Set()">Clear selection</button>
         </div>
         <div class="overflow-x-auto">
           <table class="min-w-full divide-y divide-slate-200 text-xs">
