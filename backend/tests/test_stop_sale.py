@@ -182,6 +182,7 @@ def fake_smtp(monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
     monkeypatch.setenv("SMTP_FROM_EMAIL", "rsvn@anvaya.com")
     monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("IMAP_HOST", raising=False)  # off unless a test opts in via fake_imap
     log, opened = [], []
 
     def open_smtp(cfg):
@@ -190,6 +191,35 @@ def fake_smtp(monkeypatch):
         return FakeServer(log, fail_first=len(opened) == 1 and getattr(open_smtp, "drop_first", False))
     monkeypatch.setattr(mailer, "_open_smtp", open_smtp)
     return log, open_smtp
+
+
+class FakeImapConn:
+    def __init__(self, log, fail=False):
+        self.log, self.fail = log, fail
+
+    def append(self, folder, flags, date, data):
+        if self.fail:
+            return "NO", [b"rejected"]
+        self.log.append(("append", folder))
+        return "OK", [b"done"]
+
+    def logout(self):
+        self.log.append(("logout",))
+
+
+@pytest.fixture
+def fake_imap(monkeypatch):
+    monkeypatch.setenv("IMAP_HOST", "imap.example.com")
+    monkeypatch.setenv("IMAP_USERNAME", "rsvn@anvaya.com")
+    monkeypatch.setenv("IMAP_PASSWORD", "secret")
+    log, opened = [], []
+
+    def open_imap(cfg):
+        opened.append(1)
+        log.append(("open",))
+        return FakeImapConn(log, fail=len(opened) == 1 and getattr(open_imap, "fail_first", False))
+    monkeypatch.setattr(mailer, "_open_imap", open_imap)
+    return log, open_imap
 
 
 PEOPLE = [{"id": i, "name": f"P{i}", "email": f"p{i}@x.com", "company": ""} for i in range(5)]
@@ -225,6 +255,52 @@ def test_dropped_connection_is_retried_once(fake_smtp):
     assert [e[0] for e in log].count("open") == 2
 
 
+def test_imap_config_optional_and_falls_back_to_smtp_credentials(monkeypatch):
+    for name in ("IMAP_HOST", "IMAP_PORT", "IMAP_SECURITY", "IMAP_USERNAME", "IMAP_PASSWORD", "IMAP_SENT_FOLDER"):
+        monkeypatch.delenv(name, raising=False)
+    assert mailer.imap_config() is None
+    assert mailer.public_imap_status() == {"configured": False}
+
+    monkeypatch.setenv("SMTP_USERNAME", "rsvn@anvaya.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "secret")
+    monkeypatch.setenv("IMAP_HOST", "imap.example.com")
+    assert mailer.imap_config() == {"host": "imap.example.com", "port": 993, "security": "ssl",
+                                    "username": "rsvn@anvaya.com", "password": "secret", "folder": "Sent"}
+    assert mailer.public_imap_status() == {"configured": True, "host": "imap.example.com",
+                                           "port": 993, "security": "ssl", "folder": "Sent"}
+
+    # Explicit IMAP credentials/port/folder override the SMTP fallback.
+    monkeypatch.setenv("IMAP_USERNAME", "imap-only@anvaya.com")
+    monkeypatch.setenv("IMAP_PASSWORD", "other-secret")
+    monkeypatch.setenv("IMAP_PORT", "143")
+    monkeypatch.setenv("IMAP_SENT_FOLDER", "Sent Items")
+    cfg = mailer.imap_config()
+    assert cfg["username"] == "imap-only@anvaya.com" and cfg["password"] == "other-secret"
+    assert cfg["port"] == 143 and cfg["security"] == "starttls" and cfg["folder"] == "Sent Items"
+
+
+def test_send_appends_each_message_to_sent_folder(fake_smtp, fake_imap):
+    imap_log, _ = fake_imap
+    results = mailer.send_individually(store.DEFAULT_SETTINGS["email"], RANGES, PEOPLE[:2], wait=lambda s: False)
+    assert [r["ok"] for r in results] == [True, True]
+    assert [r["savedToSent"] for r in results] == [True, True]
+    assert [e for e in imap_log if e[0] == "append"] == [("append", "Sent"), ("append", "Sent")]
+
+
+def test_failed_sent_copy_does_not_fail_the_send_and_reconnects(fake_smtp, fake_imap):
+    imap_log, open_imap = fake_imap
+    open_imap.fail_first = True
+    results = mailer.send_individually(store.DEFAULT_SETTINGS["email"], RANGES, PEOPLE[:2], wait=lambda s: False)
+    assert [r["ok"] for r in results] == [True, True]  # SMTP sending is unaffected by the copy failing
+    assert [r["savedToSent"] for r in results] == [False, True]
+    assert [e[0] for e in imap_log].count("open") == 2  # reconnected lazily after the failed append
+
+
+def test_no_sent_copy_field_when_imap_not_configured(fake_smtp):
+    results = mailer.send_individually(store.DEFAULT_SETTINGS["email"], RANGES, PEOPLE[:1], wait=lambda s: False)
+    assert "savedToSent" not in results[0]
+
+
 def test_throttle_settings_validation():
     settings = store.get_settings()
     assert settings["throttle"] == {"delaySeconds": 2, "batchSize": 0, "batchPauseMinutes": 0}
@@ -233,6 +309,22 @@ def test_throttle_settings_validation():
     for bad in ({"delaySeconds": -1}, {"delaySeconds": 301}, {"batchSize": 50, "batchPauseMinutes": 0}):
         with pytest.raises(store.ValidationError):
             store.save_settings({**settings, "throttle": {**settings["throttle"], **bad}})
+
+
+def test_save_to_sent_folder_defaults_on_and_is_saved():
+    settings = store.get_settings()
+    assert settings["saveToSentFolder"] is True
+
+    saved = store.save_settings({**settings, "saveToSentFolder": False})
+    assert saved["saveToSentFolder"] is False
+    assert store.get_settings()["saveToSentFolder"] is False
+
+    store.save_settings({**settings, "saveToSentFolder": True})
+    assert store.get_settings()["saveToSentFolder"] is True
+
+    # Omitting it falls back to the default (on), same as any other setting.
+    store.save_settings({k: v for k, v in settings.items() if k != "saveToSentFolder"})
+    assert store.get_settings()["saveToSentFolder"] is True
 
 
 @pytest.fixture
@@ -275,8 +367,8 @@ def test_send_uses_only_ticked_dates_that_still_qualify(client, data_dir, monkey
 
     sent = {}
 
-    def fake_send(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None):
-        sent.update(ranges=ranges, to=[r["email"] for r in recipients])
+    def fake_send(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None, save_to_sent=True):
+        sent.update(ranges=ranges, to=[r["email"] for r in recipients], save_to_sent=save_to_sent)
         results = [{"id": r["id"], "name": r["name"], "email": r["email"], "company": r["company"],
                     "ok": True, "error": None} for r in recipients]
         for result in results:
@@ -292,20 +384,46 @@ def test_send_uses_only_ticked_dates_that_still_qualify(client, data_dir, monkey
     assert sent["to"] == ["ana@partner.com"]
     assert [(r["start"], r["allRooms"]) for r in sent["ranges"]] == [("2026-10-07", False), ("2026-10-09", True)]
     assert store.list_history()[0]["sentCount"] == 1
+    assert sent["save_to_sent"] is True  # on by default
 
     assert client.post("/api/stop-sale/send", json={"dates": ["2026-10-10"]}).status_code == 409
     assert client.post("/api/stop-sale/send", json={"dates": []}).status_code == 400
 
 
+def test_send_respects_the_save_to_sent_folder_setting(client, data_dir, monkeypatch):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "rsvn@anvaya.com")
+    monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    write_combined(data_dir, [row("2026-10-07", occupancy=95)])
+    store.add_recipient({"name": "Ana", "email": "ana@partner.com"})
+    store.save_settings({**store.get_settings(), "saveToSentFolder": False})
+
+    seen = {}
+
+    def fake_send(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None, save_to_sent=True):
+        seen["save_to_sent"] = save_to_sent
+        for r in recipients:
+            on_result({"id": r["id"], "name": r["name"], "email": r["email"], "company": r["company"],
+                       "ok": True, "error": None})
+        return []
+    monkeypatch.setattr(mailer, "send_individually", fake_send)
+
+    assert client.post("/api/stop-sale/send", json={"dates": ["2026-10-07"]}).status_code == 202
+    wait_for_send(client)
+    assert seen["save_to_sent"] is False
+
+
 def test_send_without_smtp_reports_it(client, data_dir, monkeypatch):
-    for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_FROM_EMAIL", "SMTP_PASSWORD"):
+    for name in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_FROM_EMAIL", "SMTP_PASSWORD", "IMAP_HOST"):
         monkeypatch.delenv(name, raising=False)
     write_combined(data_dir, [row("2026-10-07", occupancy=95)])
     store.add_recipient({"name": "Ana", "email": "ana@partner.com"})
     res = client.post("/api/stop-sale/send", json={"dates": ["2026-10-07"]})
     assert res.status_code == 503 and "SMTP_HOST" in res.get_json()["message"]
     assert store.list_history() == []
-    assert client.get("/api/stop-sale/settings").get_json()["smtp"]["configured"] is False
+    settings_response = client.get("/api/stop-sale/settings").get_json()
+    assert settings_response["smtp"]["configured"] is False
+    assert settings_response["imap"] == {"configured": False}
 
 
 def test_refused_reconnect_stops_the_send_instead_of_failing_everyone(fake_smtp, monkeypatch):
@@ -337,7 +455,7 @@ def test_failed_and_unsent_recipients_can_be_resent_once(client, data_dir, monke
 
     calls = []
 
-    def first_send(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None):
+    def first_send(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None, save_to_sent=True):
         calls.append([r["email"] for r in recipients])
         on_result({**recipients[0], "ok": True, "error": None})
         on_result({**recipients[1], "ok": False, "error": "550 Too many messages"})
@@ -356,7 +474,7 @@ def test_failed_and_unsent_recipients_can_be_resent_once(client, data_dir, monke
     d = next(r for r in store.list_recipients() if r["email"] == "d@x.com")
     store.update_recipient(d["id"], {**d, "active": False})
 
-    def resend(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None):
+    def resend(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None, save_to_sent=True):
         calls.append([r["email"] for r in recipients])
         assert ranges == original["ranges"]
         for r in recipients:

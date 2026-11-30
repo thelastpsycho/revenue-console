@@ -1,4 +1,7 @@
 """Builds the stop sale email and sends one copy per recipient over SMTP.
+When IMAP_* is configured, each sent message is also appended to the
+sending mailbox's Sent folder - plain SMTP relaying has no notion of "Sent"
+on its own, so without this the mailbox never shows what went out.
 
 SMTP is configured in backend/.env (never stored in the database or sent to
 the browser):
@@ -7,11 +10,20 @@ the browser):
     default ssl on port 465, otherwise starttls), SMTP_USERNAME,
     SMTP_PASSWORD, SMTP_FROM_EMAIL (default SMTP_USERNAME)
 
+IMAP is optional and only used for the Sent-folder copy; leaving IMAP_HOST
+unset disables it without affecting sending:
+
+    IMAP_HOST, IMAP_PORT (default 993), IMAP_SECURITY (starttls | ssl;
+    default ssl), IMAP_USERNAME/IMAP_PASSWORD (default to
+    SMTP_USERNAME/SMTP_PASSWORD, since it's usually the same mailbox),
+    IMAP_SENT_FOLDER (default "Sent")
+
 Intro, closing and subject may use {name} and {company}, filled in per
 recipient.
 """
 
 import html
+import imaplib
 import os
 import smtplib
 import ssl
@@ -68,6 +80,37 @@ def public_smtp_status():
     """SMTP status for the UI - no password."""
     cfg = smtp_config()
     return {k: cfg[k] for k in ("configured", "problems", "host", "port", "security", "fromEmail")}
+
+
+def imap_config():
+    """Settings for copying each sent email into the sending mailbox's Sent
+    folder. Returns None when IMAP_HOST isn't set - this is optional, sending
+    works fine without it, there's just no Sent-folder copy."""
+    host = os.environ.get("IMAP_HOST", "").strip()
+    if not host:
+        return None
+    port_text = os.environ.get("IMAP_PORT", "").strip() or "993"
+    try:
+        port = int(port_text)
+    except ValueError:
+        port = 993
+    security = os.environ.get("IMAP_SECURITY", "").strip().lower() or ("starttls" if port == 143 else "ssl")
+    username = os.environ.get("IMAP_USERNAME", "").strip() or os.environ.get("SMTP_USERNAME", "").strip()
+    password = os.environ.get("IMAP_PASSWORD", "") or os.environ.get("SMTP_PASSWORD", "")
+    folder = os.environ.get("IMAP_SENT_FOLDER", "").strip() or "Sent"
+    if not username or not password:
+        return None
+    return {"host": host, "port": port, "security": security,
+            "username": username, "password": password, "folder": folder}
+
+
+def public_imap_status():
+    """Sent-folder-copy status for the UI - no password."""
+    cfg = imap_config()
+    if cfg is None:
+        return {"configured": False}
+    return {"configured": True, "host": cfg["host"], "port": cfg["port"],
+            "security": cfg["security"], "folder": cfg["folder"]}
 
 
 def _fill(text, recipient):
@@ -148,7 +191,34 @@ def _quit(server):
         pass
 
 
-def send_individually(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None):
+def _open_imap(cfg):
+    if cfg["security"] == "starttls":
+        conn = imaplib.IMAP4(cfg["host"], cfg["port"])
+        conn.starttls(ssl.create_default_context())
+    else:
+        conn = imaplib.IMAP4_SSL(cfg["host"], cfg["port"], ssl_context=ssl.create_default_context())
+    conn.login(cfg["username"], cfg["password"])
+    return conn
+
+
+def _close_imap(conn):
+    if conn is None:
+        return
+    try:
+        conn.logout()
+    except (imaplib.IMAP4.error, OSError):
+        pass
+
+
+def _append_to_sent(conn, cfg, message):
+    """Appends an already-sent message to the Sent folder, flagged as read."""
+    typ, _ = conn.append(cfg["folder"], "\\Seen", imaplib.Time2Internaldate(time.time()), message.as_bytes())
+    if typ != "OK":
+        raise imaplib.IMAP4.error(f"APPEND to {cfg['folder']!r} was not accepted")
+
+
+def send_individually(email_settings, ranges, recipients, on_result=None, throttle=None, wait=None,
+                      save_to_sent=True):
     """Sends one email per recipient. Returns [{"id", "name", "email",
     "company", "ok", "error"}]; on_result, if given, is called with each
     result as it happens (for progress).
@@ -159,10 +229,17 @@ def send_individually(email_settings, ranges, recipients, on_result=None, thrott
     (default: plain sleep, never stops). The connection is closed during long
     waits (servers drop idle connections) and reopened for the next email.
     Raises MailServerUnavailable if a reconnect or login is refused mid-send;
-    results so far have already gone to on_result."""
+    results so far have already gone to on_result.
+
+    When save_to_sent is true and IMAP is configured (see imap_config), every
+    message that SMTP accepts is also appended to the Sent folder; results
+    then carry "savedToSent" (True/False). A failed copy does not fail the
+    send or stop it - the recipient already has their mail - it just
+    reconnects lazily on the next attempt."""
     cfg = smtp_config()
     if not cfg["configured"]:
         raise SmtpNotConfigured("; ".join(cfg["problems"]))
+    imap_cfg = imap_config() if save_to_sent else None
     throttle = throttle or {}
     delay = max(0, throttle.get("delaySeconds") or 0)
     batch_size = max(0, throttle.get("batchSize") or 0)
@@ -171,6 +248,7 @@ def send_individually(email_settings, ranges, recipients, on_result=None, thrott
 
     results = []
     server = _open_smtp(cfg)
+    imap_conn = None
     try:
         for index, recipient in enumerate(recipients):
             if index:
@@ -178,6 +256,8 @@ def send_individually(email_settings, ranges, recipients, on_result=None, thrott
                 if pause >= IDLE_RECONNECT_SECONDS:
                     _quit(server)
                     server = None
+                    _close_imap(imap_conn)
+                    imap_conn = None
                 if wait(pause):  # also called with 0, so Stop works unthrottled
                     break
             result = {k: recipient.get(k) for k in ("id", "name", "email", "company")}
@@ -192,6 +272,16 @@ def send_individually(email_settings, ranges, recipients, on_result=None, thrott
                 try:
                     server.send_message(message)
                     result.update(ok=True, error=None)
+                    if imap_cfg is not None:
+                        try:
+                            if imap_conn is None:
+                                imap_conn = _open_imap(imap_cfg)
+                            _append_to_sent(imap_conn, imap_cfg, message)
+                            result["savedToSent"] = True
+                        except (imaplib.IMAP4.error, OSError):
+                            _close_imap(imap_conn)
+                            imap_conn = None
+                            result["savedToSent"] = False
                     break
                 except smtplib.SMTPServerDisconnected as exc:
                     # Dropped connection: reconnect and retry this email once.
@@ -205,4 +295,5 @@ def send_individually(email_settings, ranges, recipients, on_result=None, thrott
                 on_result(result)
     finally:
         _quit(server)
+        _close_imap(imap_conn)
     return results

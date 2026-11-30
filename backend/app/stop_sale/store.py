@@ -27,6 +27,10 @@ DEFAULT_SETTINGS = {
     # Sending speed: seconds between emails, and optionally a pause of
     # batchPauseMinutes after every batchSize emails (0 = no batches).
     "throttle": {"delaySeconds": 2, "batchSize": 0, "batchPauseMinutes": 0},
+    # Append each sent email to the mailbox's Sent folder over IMAP (mailer.imap_config).
+    # Has no effect until IMAP_HOST etc are set in backend/.env; on by default so
+    # turning that on takes effect immediately without a second switch to flip here.
+    "saveToSentFolder": True,
     "email": {
         "fromName": DEFAULT_FROM_NAME,
         "subject": f"Stop Sale - {DEFAULT_FROM_NAME}",
@@ -198,6 +202,8 @@ def get_settings():
     settings["excludedRooms"] = [room for room in ROOM_TYPES if room in (stored.get("excludedRooms") or ())]
     settings["email"].update({k: v for k, v in (stored.get("email") or {}).items() if k in MAX_EMAIL_TEXT})
     settings["throttle"].update({k: v for k, v in (stored.get("throttle") or {}).items() if k in THROTTLE_LIMITS})
+    if "saveToSentFolder" in stored:
+        settings["saveToSentFolder"] = bool(stored["saveToSentFolder"])
     return settings
 
 
@@ -250,9 +256,10 @@ def save_settings(data):
     if len(set(excluded)) == len(ROOM_TYPES):
         raise ValidationError("Tick at least one room type")
     excluded = [room for room in ROOM_TYPES if room in excluded]
+    save_to_sent = bool(data.get("saveToSentFolder", DEFAULT_SETTINGS["saveToSentFolder"]))
 
     settings = {"occupancyThreshold": occupancy, "roomThresholds": rooms, "excludedRooms": excluded,
-                "throttle": throttle, "email": email}
+                "throttle": throttle, "saveToSentFolder": save_to_sent, "email": email}
     with _lock, _db() as conn:
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('settings', ?)", (json.dumps(settings),))
     return settings

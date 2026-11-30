@@ -159,6 +159,30 @@
           <span class="font-mono">SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM_EMAIL</span>.
           Restart the backend after changing them.
         </p>
+        <div class="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+          <label class="flex cursor-pointer items-center gap-2 font-semibold text-slate-600">
+            <input type="checkbox" v-model="saveToSentFolder" class="h-3.5 w-3.5 cursor-pointer accent-app-accent" />
+            Save a copy in Sent items
+          </label>
+          <span
+            v-if="imap"
+            :class="['rounded-full px-2.5 py-1 text-[11px] font-semibold', imap.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500']"
+          >
+            {{ imap.configured ? 'Ready' : 'Not set up' }}
+          </span>
+        </div>
+        <p v-if="imap?.configured && saveToSentFolder" class="text-slate-600">
+          Each sent email is appended to <span class="font-semibold">{{ imap.folder }}</span> on {{ imap.host }}:{{ imap.port }} ({{ imap.security }}), so it shows up there too.
+        </p>
+        <p v-else-if="imap?.configured" class="text-slate-500">
+          Turned off - sent emails won't be copied to {{ imap.folder }}.
+        </p>
+        <p v-else class="text-slate-500">
+          Plain SMTP relaying has no "Sent" folder of its own. To have sent stop sale emails appear in the mailbox's Sent items, set
+          <span class="font-mono">IMAP_HOST</span> (plus <span class="font-mono">IMAP_PORT, IMAP_SECURITY, IMAP_SENT_FOLDER</span> if needed) in
+          <span class="font-mono">backend/.env</span> - it reuses <span class="font-mono">SMTP_USERNAME</span>/<span class="font-mono">SMTP_PASSWORD</span> unless
+          <span class="font-mono">IMAP_USERNAME</span>/<span class="font-mono">IMAP_PASSWORD</span> are set separately.
+        </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-3">
@@ -182,6 +206,14 @@ export interface SmtpStatus {
   port: number
   security: string
   fromEmail: string
+}
+
+export interface ImapStatus {
+  configured: boolean
+  host?: string
+  port?: number
+  security?: string
+  folder?: string
 }
 
 const props = defineProps<{ recipientCount: number }>()
@@ -209,6 +241,8 @@ const estimate = computed(() => formatDuration(estimateSendSeconds(props.recipie
   batchPauseMinutes: Number(throttle.batchPauseMinutes) || 0,
 })))
 const smtp = ref<SmtpStatus | null>(null)
+const imap = ref<ImapStatus | null>(null)
+const saveToSentFolder = ref(true)
 const loaded = ref(false)
 const busy = ref(false)
 const saved = ref(false)
@@ -227,7 +261,9 @@ async function load() {
     excluded.value = new Set(s.excludedRooms)
     Object.assign(email, s.email)
     Object.assign(throttle, s.throttle)
+    saveToSentFolder.value = s.saveToSentFolder
     smtp.value = res.data.smtp
+    imap.value = res.data.imap
     emit('smtp', res.data.smtp)
     emit('loaded', { ...s.throttle })
     error.value = ''
@@ -252,6 +288,7 @@ async function save() {
         batchSize: Number(throttle.batchSize) || 0,
         batchPauseMinutes: Number(throttle.batchPauseMinutes) || 0,
       },
+      saveToSentFolder: saveToSentFolder.value,
     })
     saved.value = true
     setTimeout(() => { saved.value = false }, 2500)

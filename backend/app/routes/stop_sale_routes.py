@@ -57,7 +57,8 @@ def preview():
 @bp.route('/api/stop-sale/settings', methods=['GET'])
 def get_settings():
     return jsonify({"status": "success", "settings": store.get_settings(),
-                    "roomTypes": list(rules.ROOM_TYPES), "smtp": mailer.public_smtp_status()})
+                    "roomTypes": list(rules.ROOM_TYPES), "smtp": mailer.public_smtp_status(),
+                    "imap": mailer.public_imap_status()})
 
 
 @bp.route('/api/stop-sale/settings', methods=['PUT'])
@@ -163,7 +164,7 @@ def _job_snapshot():
 NOT_SENT = "Not sent - sending stopped before this email"
 
 
-def _run_send(email_settings, ranges, recipients, throttle, resend_of=None):
+def _run_send(email_settings, ranges, recipients, throttle, save_to_sent, resend_of=None):
     def on_result(result):
         with _send_lock:
             _job["results"].append(result)
@@ -181,7 +182,7 @@ def _run_send(email_settings, ranges, recipients, throttle, resend_of=None):
     error = None
     try:
         mailer.send_individually(email_settings, ranges, recipients, on_result=on_result,
-                                 throttle=throttle, wait=wait)
+                                 throttle=throttle, wait=wait, save_to_sent=save_to_sent)
     except mailer.MailServerUnavailable as exc:
         error = str(exc)
     except (mailer.SmtpNotConfigured, smtplib.SMTPException, OSError) as exc:
@@ -205,12 +206,13 @@ def _start_job(email_settings, ranges, recipients, resend_of=None):
     with _send_lock:
         if _job["running"]:
             return _error("A stop sale email is already being sent", 409)
-        throttle = store.get_settings()["throttle"]
+        settings = store.get_settings()
+        throttle, save_to_sent = settings["throttle"], settings["saveToSentFolder"]
         _stop.clear()
         _job.update(running=True, total=len(recipients), sent=0, failed=0, notSent=0, results=[],
                     error=None, logId=None, startedAt=_now(), finishedAt=None,
                     pausedUntil=None, stopped=False, throttle=throttle, resendOf=resend_of)
-    threading.Thread(target=_run_send, args=(email_settings, ranges, recipients, throttle, resend_of),
+    threading.Thread(target=_run_send, args=(email_settings, ranges, recipients, throttle, save_to_sent, resend_of),
                      daemon=True, name="stop-sale-send").start()
     return None
 
@@ -303,10 +305,10 @@ def send_test():
         return failure
     if _job_snapshot()["running"]:
         return _error("A stop sale email is already being sent", 409)
-    email_settings = store.get_settings()["email"]
-    email_settings = {**email_settings, "subject": f"[TEST] {email_settings['subject']}"}
+    settings = store.get_settings()
+    email_settings = {**settings["email"], "subject": f"[TEST] {settings['email']['subject']}"}
     try:
-        results = mailer.send_individually(email_settings, ranges, recipients)
+        results = mailer.send_individually(email_settings, ranges, recipients, save_to_sent=settings["saveToSentFolder"])
     except (mailer.SmtpNotConfigured, smtplib.SMTPException, OSError) as exc:
         return _error(f"Could not send through the mail server: {exc}", 502)
     if not results[0]["ok"]:
