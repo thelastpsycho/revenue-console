@@ -75,50 +75,78 @@
       <p v-else-if="loaded && !recipients.length" class="p-4 text-xs text-slate-500">
         No recipients yet. Add them on the left or import a list. Include the sales and revenue team so they get a copy of every stop sale.
       </p>
-      <div v-else class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-xs">
-          <thead class="bg-app-primary">
-            <tr>
-              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Name</th>
-              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Email</th>
-              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Company</th>
-              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Segment</th>
-              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Active</th>
-              <th class="px-4 py-2.5"><span class="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            <tr v-for="r in filtered" :key="r.id" :class="!r.active && 'text-slate-400'">
-              <td class="whitespace-nowrap px-4 py-2 font-semibold">{{ r.name }}</td>
-              <td class="px-4 py-2 break-all">{{ r.email }}</td>
-              <td class="px-4 py-2">{{ r.company }}</td>
-              <td class="px-4 py-2">
-                <span v-if="r.segment" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ r.segment }}</span>
-              </td>
-              <td class="px-4 py-2">
-                <button
-                  type="button"
-                  role="switch"
-                  :aria-checked="r.active"
-                  :aria-label="`${r.active ? 'Deactivate' : 'Activate'} ${r.name}`"
-                  :disabled="busy"
-                  @click="toggleActive(r)"
-                  :class="['relative inline-flex h-4 w-7 items-center rounded-full transition-colors', r.active ? 'bg-emerald-500' : 'bg-slate-300']"
-                >
-                  <span :class="['inline-block h-3 w-3 rounded-full bg-white transition-transform', r.active ? 'translate-x-3.5' : 'translate-x-0.5']" />
-                </button>
-              </td>
-              <td class="whitespace-nowrap px-4 py-2 text-right">
-                <button type="button" class="rounded px-2 py-1 font-semibold text-slate-600 hover:bg-slate-100" @click="edit(r)">Edit</button>
-                <button type="button" class="rounded px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50" :disabled="busy" @click="remove(r)">Delete</button>
-              </td>
-            </tr>
-            <tr v-if="!filtered.length">
-              <td colspan="6" class="px-4 py-3 text-slate-500">No recipients match.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <template v-else>
+        <div v-if="selected.size" class="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs">
+          <span class="font-semibold text-slate-700">{{ selected.size }} selected</span>
+          <button type="button" class="btn-flat py-1 text-xs" :disabled="busy" @click="bulkSetActive(true)">Activate</button>
+          <button type="button" class="btn-flat py-1 text-xs" :disabled="busy" @click="bulkSetActive(false)">Deactivate</button>
+          <button type="button" class="rounded px-2 py-1 font-semibold text-rose-700 hover:bg-rose-100" :disabled="busy" @click="bulkDelete">Delete</button>
+          <button type="button" class="ml-auto font-semibold text-slate-500 hover:text-slate-900" @click="selected = new Set()">Clear selection</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-xs">
+            <thead class="bg-app-primary">
+              <tr>
+                <th class="w-8 px-4 py-2.5">
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 cursor-pointer accent-app-accent"
+                    :checked="allFilteredSelected"
+                    :indeterminate.prop="someFilteredSelected && !allFilteredSelected"
+                    aria-label="Select all recipients"
+                    @change="toggleSelectAll(($event.target as HTMLInputElement).checked)"
+                  />
+                </th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Name</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Email</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Company</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Segment</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Active</th>
+                <th class="px-4 py-2.5"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              <tr v-for="r in filtered" :key="r.id" :class="!r.active && 'text-slate-400'">
+                <td class="px-4 py-2">
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 cursor-pointer accent-app-accent"
+                    :checked="selected.has(r.id)"
+                    :aria-label="`Select ${r.name}`"
+                    @change="toggleSelect(r.id)"
+                  />
+                </td>
+                <td class="whitespace-nowrap px-4 py-2 font-semibold">{{ r.name }}</td>
+                <td class="px-4 py-2 break-all">{{ r.email }}</td>
+                <td class="px-4 py-2">{{ r.company }}</td>
+                <td class="px-4 py-2">
+                  <span v-if="r.segment" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ r.segment }}</span>
+                </td>
+                <td class="px-4 py-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="r.active"
+                    :aria-label="`${r.active ? 'Deactivate' : 'Activate'} ${r.name}`"
+                    :disabled="busy"
+                    @click="toggleActive(r)"
+                    :class="['relative inline-flex h-4 w-7 items-center rounded-full transition-colors', r.active ? 'bg-emerald-500' : 'bg-slate-300']"
+                  >
+                    <span :class="['inline-block h-3 w-3 rounded-full bg-white transition-transform', r.active ? 'translate-x-3.5' : 'translate-x-0.5']" />
+                  </button>
+                </td>
+                <td class="whitespace-nowrap px-4 py-2 text-right">
+                  <button type="button" class="rounded px-2 py-1 font-semibold text-slate-600 hover:bg-slate-100" @click="edit(r)">Edit</button>
+                  <button type="button" class="rounded px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50" :disabled="busy" @click="remove(r)">Delete</button>
+                </td>
+              </tr>
+              <tr v-if="!filtered.length">
+                <td colspan="7" class="px-4 py-3 text-slate-500">No recipients match.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -152,6 +180,7 @@ const search = ref('')
 const segmentFilter = ref('')
 const importText = ref('')
 const importResult = ref('')
+const selected = ref(new Set<number>())
 
 const activeCount = computed(() => recipients.value.filter(r => r.active).length)
 const usedSegments = computed(() => [...new Set(recipients.value.map(r => r.segment))].sort())
@@ -162,6 +191,24 @@ const filtered = computed(() => {
     (!segmentFilter.value || r.segment === segmentFilter.value) &&
     (!q || [r.name, r.email, r.company, r.segment].some(v => v.toLowerCase().includes(q))))
 })
+const allFilteredSelected = computed(() => filtered.value.length > 0 && filtered.value.every(r => selected.value.has(r.id)))
+const someFilteredSelected = computed(() => filtered.value.some(r => selected.value.has(r.id)))
+
+function toggleSelect(id: number) {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selected.value = next
+}
+
+function toggleSelectAll(checked: boolean) {
+  const next = new Set(selected.value)
+  for (const r of filtered.value) {
+    if (checked) next.add(r.id)
+    else next.delete(r.id)
+  }
+  selected.value = next
+}
 
 const message = (err: any, fallback: string) => err?.response?.data?.message || fallback
 
@@ -169,6 +216,8 @@ async function load() {
   try {
     const res = await axios.get('/api/stop-sale/recipients')
     recipients.value = res.data.recipients
+    const stillThere = new Set(recipients.value.map(r => r.id))
+    selected.value = new Set([...selected.value].filter(id => stillThere.has(id)))
     loadError.value = ''
     emit('changed', recipients.value)
   } catch (err: any) {
@@ -236,6 +285,44 @@ async function remove(r: Recipient) {
     if (editingId.value === r.id) resetForm()
   } catch (err: any) {
     loadError.value = message(err, 'Could not delete the recipient.')
+  } finally {
+    busy.value = false
+    await load()
+  }
+}
+
+async function bulkSetActive(active: boolean) {
+  const targets = recipients.value.filter(r => selected.value.has(r.id))
+  if (!targets.length) return
+  busy.value = true
+  try {
+    await Promise.all(targets.map(r => axios.put(`/api/stop-sale/recipients/${r.id}`, { ...r, active })))
+    loadError.value = ''
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not update some recipients.')
+  } finally {
+    busy.value = false
+    await load()
+  }
+}
+
+async function bulkDelete() {
+  const targets = recipients.value.filter(r => selected.value.has(r.id))
+  if (!targets.length) return
+  const ok = await confirmDialog({
+    tone: 'warning',
+    title: `Delete ${targets.length} recipient${targets.length === 1 ? '' : 's'}?`,
+    message: 'They will no longer receive stop sale emails. Past sends in History are kept.',
+    confirmText: 'Delete',
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await Promise.all(targets.map(r => axios.delete(`/api/stop-sale/recipients/${r.id}`)))
+    if (editingId.value && selected.value.has(editingId.value)) resetForm()
+    loadError.value = ''
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not delete some recipients.')
   } finally {
     busy.value = false
     await load()
