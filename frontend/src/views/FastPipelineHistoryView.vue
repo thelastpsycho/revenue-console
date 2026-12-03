@@ -85,7 +85,7 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-200">
-            <template v-for="run in filteredRuns" :key="run.id">
+            <template v-for="run in paginatedRuns" :key="run.id">
               <tr
                 class="cursor-pointer transition-colors hover:bg-app-secondary/50"
                 :class="{ 'bg-app-secondary/40': expandedRunId === run.id }"
@@ -181,6 +181,32 @@
             </template>
           </tbody>
         </table>
+      </div>
+
+      <div v-if="filteredRuns.length > 0" class="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] text-slate-500">
+          Showing {{ (currentPage - 1) * PAGE_SIZE + 1 }}–{{ Math.min(currentPage * PAGE_SIZE, filteredRuns.length) }}
+          of {{ filteredRuns.length }} run(s)
+        </span>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            :disabled="currentPage <= 1"
+            @click="currentPage -= 1"
+            class="rounded-lg bg-app-primary px-2.5 py-1 text-xs font-semibold text-slate-500 shadow-neu-sm transition-all hover:text-app-accent active:shadow-neu-inset-sm disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span class="text-[11px] font-semibold text-slate-500">Page {{ currentPage }} of {{ totalPages }}</span>
+          <button
+            type="button"
+            :disabled="currentPage >= totalPages"
+            @click="currentPage += 1"
+            class="rounded-lg bg-app-primary px-2.5 py-1 text-xs font-semibold text-slate-500 shadow-neu-sm transition-all hover:text-app-accent active:shadow-neu-inset-sm disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -292,6 +318,25 @@ const filteredRuns = computed(() => {
   })
 })
 
+const PAGE_SIZE = 20
+const currentPage = ref(1)
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredRuns.value.length / PAGE_SIZE)))
+
+const paginatedRuns = computed(() => {
+  const start = (currentPage.value - 1) * PAGE_SIZE
+  return filteredRuns.value.slice(start, start + PAGE_SIZE)
+})
+
+// Any change to the filtered set can leave currentPage pointing past the end
+// (e.g. a search narrows 5 pages down to 1) or just stale from a prior filter.
+watch(filteredRuns, () => {
+  if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
+})
+watch([runSearch, statusFilter, triggerFilter], () => {
+  currentPage.value = 1
+})
+
 const expandedRunId = ref<number | null>(null)
 const detailLogs = ref<LogEntry[]>([])
 const loadingDetail = ref(false)
@@ -361,7 +406,7 @@ async function toggleRun(runId: number) {
 }
 
 function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString()
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 function formatTime(iso: string) {
@@ -377,6 +422,8 @@ onMounted(async () => {
     try { const {data} = await axios.get(`/api/fast-pipeline/history/${id}`); runs.value.unshift(data.run) }
     catch { loadError.value = 'Requested run could not be loaded'; return }
   }
+  const index = filteredRuns.value.findIndex(r => r.id === id)
+  if (index >= 0) currentPage.value = Math.floor(index / PAGE_SIZE) + 1
   await toggleRun(id)
 })
 </script>
