@@ -410,6 +410,18 @@ def status():
     }
 
 
+def sync_history(limit=20, offset=0):
+    """Paginated sync_runs, for the Data & Settings tab's full history table -
+    kept separate from status() so that endpoint (polled every 2-30s) doesn't
+    pay for a COUNT(*) and a growing OFFSET scan on every poll."""
+    with _db_lock, _db() as conn:
+        total = conn.execute("SELECT COUNT(*) n FROM sync_runs").fetchone()["n"]
+        runs = conn.execute(
+            "SELECT * FROM sync_runs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)
+        ).fetchall()
+    return {"runs": [dict(r) for r in runs], "total": total}
+
+
 def start_sync(kind, backfill_days=DEFAULT_BACKFILL_DAYS, client_factory=PMSApiClient):
     """Starts a sync in a background thread. Returns False if one is running."""
     jobs = plan(kind, backfill_days)

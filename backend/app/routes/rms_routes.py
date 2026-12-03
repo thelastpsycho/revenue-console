@@ -149,7 +149,17 @@ def sync_status():
     return jsonify({"status": "success", **booking_events.status()})
 
 
+@bp.route('/api/rms/sync/history', methods=['GET'])
+def sync_history():
+    limit = request.args.get('limit', 20, type=int)
+    offset = request.args.get('offset', 0, type=int)
+    if limit < 1 or offset < 0:
+        return _error("limit must be >= 1 and offset must be >= 0", 400)
+    return jsonify({"status": "success", **booking_events.sync_history(limit=limit, offset=offset)})
+
+
 @bp.route('/api/rms/sync', methods=['POST'])
+@require_permission('manage_rms_settings')
 def start_sync():
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):

@@ -22,37 +22,42 @@
         <dd class="text-sm font-semibold">{{ sync?.lastWeekly || "—" }}</dd>
       </div>
     </dl>
-    <div class="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4">
-      <label>
-        <span class="field-label">Backfill years</span>
-        <select v-model.number="backfillYears" class="neu-input">
-          <option v-for="n in [1, 2, 3, 4, 5]" :key="n" :value="n">
-            {{ n }}
-          </option>
-        </select>
-      </label>
-      <button
-        v-for="kind in ['backfill', 'daily', 'weekly']"
-        :key="kind"
-        type="button"
-        class="btn-flat capitalize"
-        :disabled="sync?.job.running"
-        @click="runSync(kind)"
-      >
-        Run {{ kind }}
-      </button>
-      <span v-if="sync?.job.running" class="pill pill-muted">
-        {{ sync.job.kind }}: {{ sync.job.done }} / {{ sync.job.total }} windows ·
-        {{ sync.job.rows }} rows
-      </span>
-    </div>
+    <fieldset :disabled="!canManage" class="contents">
+      <div class="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4">
+        <label>
+          <span class="field-label">Backfill years</span>
+          <select v-model.number="backfillYears" class="neu-input">
+            <option v-for="n in [1, 2, 3, 4, 5]" :key="n" :value="n">
+              {{ n }}
+            </option>
+          </select>
+        </label>
+        <button
+          v-for="kind in ['backfill', 'daily', 'weekly']"
+          :key="kind"
+          type="button"
+          class="btn-flat capitalize"
+          :disabled="sync?.job.running"
+          @click="runSync(kind)"
+        >
+          Run {{ kind }}
+        </button>
+        <span v-if="sync?.job.running" class="pill pill-muted">
+          {{ sync.job.kind }}: {{ sync.job.done }} / {{ sync.job.total }} windows ·
+          {{ sync.job.rows }} rows
+        </span>
+      </div>
+    </fieldset>
+    <p v-if="!canManage" class="mt-2 text-[11px] text-slate-500">
+      Read-only — running syncs and editing RMS settings needs the Manage RMS settings permission.
+    </p>
     <p v-if="sync?.job.error" class="alert-error mt-3">{{ sync.job.error }}</p>
   </RmsCard>
 
   <RmsCard
-    v-if="sync?.runs.length"
+    v-if="historyRuns.length"
     title="Sync history"
-    description="The last 10 sync runs, most recent first."
+    description="Every sync run, most recent first."
     padded
   >
     <div class="overflow-auto">
@@ -67,7 +72,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="run in sync.runs" :key="run.id">
+          <tr v-for="run in historyRuns" :key="run.id">
             <td class="capitalize">{{ run.kind }}</td>
             <td>{{ timestamp(run.started_at) }}</td>
             <td>{{ run.finished_at ? timestamp(run.finished_at) : "—" }}</td>
@@ -81,9 +86,41 @@
         </tbody>
       </table>
     </div>
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <span class="text-[11px] text-slate-500">
+        Showing {{ historyOffset + 1 }}–{{ Math.min(historyOffset + HISTORY_PAGE_SIZE, historyTotal) }}
+        of {{ historyTotal }} run(s)
+      </span>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          :disabled="historyOffset <= 0 || historyLoading"
+          @click="loadHistory(historyOffset - HISTORY_PAGE_SIZE)"
+          class="btn-flat px-2.5 py-1 text-xs"
+        >
+          Previous
+        </button>
+        <span class="text-[11px] font-semibold text-slate-500">
+          Page {{ Math.floor(historyOffset / HISTORY_PAGE_SIZE) + 1 }} of
+          {{ Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE)) }}
+        </span>
+        <button
+          type="button"
+          :disabled="historyOffset + HISTORY_PAGE_SIZE >= historyTotal || historyLoading"
+          @click="loadHistory(historyOffset + HISTORY_PAGE_SIZE)"
+          class="btn-flat px-2.5 py-1 text-xs"
+        >
+          Next
+        </button>
+      </div>
+    </div>
   </RmsCard>
 
-  <form v-if="settings" class="space-y-4" @submit.prevent="save">
+  <form v-if="settings" @submit.prevent="save">
+    <p v-if="!canManage" class="alert-warn mb-3">
+      Read-only — you don't have the Manage RMS settings permission.
+    </p>
+    <fieldset :disabled="!canManage" class="contents space-y-4">
     <RmsCard
       title="Review thresholds"
       description="When a stay date is flagged on Overview."
@@ -297,15 +334,17 @@
         settingsMessage
       }}</span>
     </div>
+    </fieldset>
   </form>
   <p v-else-if="settingsMessage" class="alert-error">{{ settingsMessage }}</p>
 </template>
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { PlusIcon, TrashIcon } from "@heroicons/vue/24/outline";
 import axios from "../plugins/axios";
 import RmsCard from "./RmsCard.vue";
-import { num, timestamp, type Settings, type Sync } from "../utils/rms";
+import { useAuthStore } from "../stores/auth";
+import { num, timestamp, type Settings, type Sync, type SyncRun } from "../utils/rms";
 
 defineProps<{ today: string }>();
 const emit = defineEmits<{ synced: [] }>();
@@ -313,10 +352,35 @@ const sync = defineModel<Sync | null>("sync", {
   required: true,
 });
 
+const authStore = useAuthStore();
+const canManage = computed(() => authStore.hasPermission("manage_rms_settings"));
+
 const settings = ref<Settings | null>(null),
   settingsSaving = ref(false),
   settingsMessage = ref(""),
   backfillYears = ref(3);
+
+const HISTORY_PAGE_SIZE = 20;
+const historyRuns = ref<SyncRun[]>([]);
+const historyTotal = ref(0);
+const historyOffset = ref(0);
+const historyLoading = ref(false);
+
+async function loadHistory(offset = 0) {
+  historyLoading.value = true;
+  try {
+    const r = await axios.get("/api/rms/sync/history", {
+      params: { limit: HISTORY_PAGE_SIZE, offset },
+    });
+    historyRuns.value = r.data.runs;
+    historyTotal.value = r.data.total;
+    historyOffset.value = offset;
+  } catch (e) {
+    settingsMessage.value = message(e);
+  } finally {
+    historyLoading.value = false;
+  }
+}
 
 const message = (e: any) =>
   e?.response?.data?.message || e?.message || "Request failed";
@@ -346,7 +410,17 @@ async function runSync(kind: string) {
     settingsMessage.value = message(e);
   }
 }
+// A completed run only lands in sync_runs once the background job finishes;
+// refresh the current history page (not necessarily page 1) when that happens.
+watch(
+  () => sync.value?.job.running,
+  (running, wasRunning) => {
+    if (wasRunning && !running) void loadHistory(historyOffset.value);
+  },
+);
+
 onMounted(async () => {
+  void loadHistory(0);
   try {
     const r = await axios.get("/api/rms/settings");
     settings.value = r.data.settings;
