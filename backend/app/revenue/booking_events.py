@@ -548,7 +548,17 @@ def state_as_of(history, as_of):
     return result
 
 
+# Tentative ("T") and Waiting list/Queue ("Q") hold inventory in the PMS UI
+# but aren't confirmed; No-show ("N") means the room went unused. The PMS's
+# own ReportForecastOccupancy excludes all three from RoomUsed, so pace's
+# room count must too, or OTB occupancy overstates the PMS's own figure
+# (the historical cause of pace reading ~3pts above the PMS forecast tab).
+NOT_ON_BOOKS = {"T", "Q", "N"}
+
+
 def _active(r, as_of):
+    if r["status"] in NOT_ON_BOOKS:
+        return False
     return r["status"] != CANCELLED or (r.get("cancelled_on") or r["reservation_date"]) > as_of
 
 

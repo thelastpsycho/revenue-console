@@ -253,8 +253,8 @@ def build_reports(start, end, room_type=None, market_id=None, comparison='weekda
         production[dimension] = sorted(group_rows, key=lambda r: (-(r['rooms'] or 0), r['name']))
     eligible = [r for r in states.values() if be._matches(r, room_type, market_id, channels, company_ids, nationality_ids, group) and
                 (start <= r['reservation_date'] <= end if date_basis == 'booking' else bool(_nights(r, start, end)))]
-    # Do not count cancelled/no-show bookings as realized occupancy.
-    active = [r for r in eligible if be._active(r, today) and r['status'] != 'N']
+    # _active() already excludes cancelled/tentative/queue/no-show bookings.
+    active = [r for r in eligible if be._active(r, today)]
     def distribution(buckets, measure):
         return [{'label': label, 'bookings': sum(low <= measure(r) <= high for r in active)} for low, high, label in buckets]
     lead = lambda r: (date.fromisoformat(r['arrival_date']) - date.fromisoformat(r['reservation_date'])).days
@@ -265,7 +265,7 @@ def build_reports(start, end, room_type=None, market_id=None, comparison='weekda
     for key in sorted({_key(r, 'market') for r in eligible}):
         bookings = [r for r in eligible if _key(r, 'market') == key]
         losses.append({'id': key, 'name': names.get(key, 'Unassigned' if key == 'unassigned' else key), 'bookings': len(bookings),
-                       'cancelled': sum(not be._active(r, today) for r in bookings),
+                       'cancelled': sum(r['status'] == be.CANCELLED for r in bookings),
                        'noShows': sum(r['status'] == 'N' for r in bookings)})
     return {'start': start, 'end': end, 'quality': quality, 'production': production, 'marketTrend': trend,
             'behaviour': {'dateBasis': date_basis, 'bookings': len(active), 'allBookings': len(eligible),

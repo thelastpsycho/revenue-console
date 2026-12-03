@@ -101,6 +101,22 @@ def test_on_the_books_respects_booking_and_cancel_dates():
         (1_000_000 - be.BREAKFAST_IDR) / (1 + be.TAX_SERVICE_RATE))
 
 
+def test_on_the_books_excludes_tentative_queue_and_no_show(data_dir):
+    """The PMS's own ReportForecastOccupancy counts only Definite/In House
+    rooms as "used" - Tentative holds, waiting-list Queue entries and
+    No-shows must be excluded from pace's room count too, or OTB occupancy
+    reads higher than the PMS's own forecast for the same dates."""
+    be.upsert([
+        api_row(1, "2026-10-01", "2026-10-20", "2026-10-21", status="D"),
+        api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", status="T"),
+        api_row(3, "2026-10-01", "2026-10-20", "2026-10-21", status="Q"),
+        api_row(4, "2026-10-01", "2026-10-20", "2026-10-21", status="N"),
+        api_row(5, "2026-10-01", "2026-10-20", "2026-10-21", status="I"),
+    ])
+    otb = be.on_the_books("2026-10-20", "2026-10-21", "2026-10-11")
+    assert otb["2026-10-20"]["rooms"] == 2  # only the Definite and In House rows
+
+
 def test_ingest_computes_net_rate_net_of_breakfast_and_tax_excludes_usd(data_dir):
     be.upsert([
         api_row(1, "2026-10-01", "2026-10-20", "2026-10-21"),
