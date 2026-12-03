@@ -100,7 +100,9 @@ def list_runs(limit=50):
     try:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT id, started_at, finished_at, status, error FROM pipeline_runs ORDER BY id DESC LIMIT ?",
+            "SELECT id, started_at, finished_at, status, error, "
+            "json_extract(config_json, '$.trigger') AS trigger "
+            "FROM pipeline_runs ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
         return [dict(row) for row in rows]

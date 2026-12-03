@@ -73,6 +73,7 @@ def start_fast_pipeline():
         "allotmentDryRun": data.get("allotmentDryRun", True) is not False,
         "allotmentConcurrency": data.get("allotmentConcurrency", 4),
         "companyId": data.get("companyId", 1001),
+        "trigger": "manual",
     }
     _launch(config)
 

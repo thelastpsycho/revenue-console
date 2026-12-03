@@ -39,10 +39,24 @@
             {{ opt.label }}
           </button>
         </div>
+        <div class="flex items-center gap-1">
+          <button
+            v-for="opt in triggerFilterOptions"
+            :key="opt.value"
+            type="button"
+            @click="triggerFilter = opt.value"
+            :class="[
+              'rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-neu-inset-sm transition-all',
+              triggerFilter === opt.value ? 'bg-app-accent text-white' : 'bg-app-primary text-slate-500 hover:text-app-accent',
+            ]"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
         <button
-          v-if="runSearch || statusFilter !== 'all'"
+          v-if="runSearch || statusFilter !== 'all' || triggerFilter !== 'all'"
           type="button"
-          @click="runSearch = ''; statusFilter = 'all'"
+          @click="runSearch = ''; statusFilter = 'all'; triggerFilter = 'all'"
           class="rounded-lg bg-app-primary px-2.5 py-1 text-xs font-semibold text-slate-500 shadow-neu-sm transition-all hover:text-app-accent active:shadow-neu-inset-sm"
         >
           Clear
@@ -62,6 +76,7 @@
           <thead class="bg-app-primary sticky top-0 z-10">
             <tr>
               <th scope="col" class="py-3 px-4 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Run</th>
+              <th scope="col" class="py-3 px-4 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Trigger</th>
               <th scope="col" class="py-3 px-4 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Started</th>
               <th scope="col" class="py-3 px-4 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Finished</th>
               <th scope="col" class="py-3 px-4 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Status</th>
@@ -77,6 +92,16 @@
                 @click="toggleRun(run.id)"
               >
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-600">#{{ run.id }}</td>
+                <td class="whitespace-nowrap px-4 py-3">
+                  <span
+                    :class="[
+                      'inline-flex items-center gap-1.5 rounded-full bg-app-primary px-2.5 py-1 text-[11px] font-semibold shadow-neu-inset-sm',
+                      runTrigger(run) === 'schedule' ? 'text-sky-700' : 'text-slate-500',
+                    ]"
+                  >
+                    {{ runTrigger(run) === 'schedule' ? 'Automated' : 'Manual' }}
+                  </span>
+                </td>
                 <td class="whitespace-nowrap px-4 py-3 text-xs text-slate-600">{{ formatDateTime(run.started_at) }}</td>
                 <td class="whitespace-nowrap px-4 py-3 text-xs text-slate-600">{{ run.finished_at ? formatDateTime(run.finished_at) : '—' }}</td>
                 <td class="whitespace-nowrap px-4 py-3">
@@ -99,7 +124,7 @@
                 </td>
               </tr>
               <tr v-if="expandedRunId === run.id">
-                <td :colspan="runSearch.trim() ? 6 : 5" class="bg-app-primary/60 px-4 py-4">
+                <td :colspan="runSearch.trim() ? 7 : 6" class="bg-app-primary/60 px-4 py-4">
                   <div v-if="loadingDetail" class="py-4 text-center text-sm text-slate-500">Loading log…</div>
                   <div v-else-if="detailError" class="py-4 text-center text-sm font-semibold text-rose-600">{{ detailError }}</div>
                   <template v-else>
@@ -173,6 +198,7 @@ interface RunSummary {
   finished_at: string | null
   status: 'running' | 'success' | 'error'
   error: string | null
+  trigger: 'schedule' | 'manual' | null
 }
 
 interface LogEntry {
@@ -198,6 +224,17 @@ const statusFilterOptions: { value: typeof statusFilter.value; label: string }[]
   { value: 'success', label: 'Success' },
   { value: 'error', label: 'Error' },
 ]
+
+const triggerFilter = ref<'all' | 'schedule' | 'manual'>('all')
+const triggerFilterOptions: { value: typeof triggerFilter.value; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'schedule', label: 'Automated' },
+  { value: 'manual', label: 'Manual' },
+]
+
+function runTrigger(run: RunSummary): 'schedule' | 'manual' {
+  return run.trigger === 'schedule' ? 'schedule' : 'manual'
+}
 
 // Content search hits the backend (searches every run's persisted log lines,
 // not just the ones currently loaded in `runs`), debounced so it doesn't fire
@@ -243,12 +280,14 @@ const filteredRuns = computed(() => {
   const q = runSearch.value.trim().toLowerCase()
   return runs.value.filter((run) => {
     if (statusFilter.value !== 'all' && run.status !== statusFilter.value) return false
+    if (triggerFilter.value !== 'all' && runTrigger(run) !== triggerFilter.value) return false
     if (!q) return true
     const metadataMatch =
       String(run.id).includes(q) ||
       formatDateTime(run.started_at).toLowerCase().includes(q) ||
       (run.finished_at ? formatDateTime(run.finished_at).toLowerCase().includes(q) : false) ||
-      (run.error || '').toLowerCase().includes(q)
+      (run.error || '').toLowerCase().includes(q) ||
+      (runTrigger(run) === 'schedule' ? 'automated' : 'manual').includes(q)
     return metadataMatch || contentMatchCountByRun.value.has(run.id)
   })
 })
