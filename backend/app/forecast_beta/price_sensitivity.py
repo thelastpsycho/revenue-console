@@ -179,7 +179,8 @@ def recommended_bar(stay_date, room_type, control_lead=CONTROL_LEAD_DAYS):
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
     lookup = dataset.build_lookup(min(stay_day, today), max(stay_day, today))
-    control_row = dataset.build_row(stay_date, lead_days, room_type, periods, coverage, lookup, today)
+    control_row = dataset.build_row(stay_date, lead_days, room_type, periods, coverage, lookup, today,
+                                    include_outcome=False)
     if control_row is None:
         return {"available": False, "reason": "No OTB data available for this date yet."}
     baseline = beta_model.predict_final_rooms(room_type, control_row, dataset.LEAD_BUCKETS)

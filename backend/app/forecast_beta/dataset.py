@@ -110,10 +110,22 @@ def build_lookup(start, end):
     return RoomsLookup(history, span_start, span_end)
 
 
-def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None):
+def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None, include_outcome=True):
     """One training row, or None if this lead hasn't been reached yet for
     this stay date (as_of would fall in the future). `lookup` must cover
-    this stay_date (and its STLY equivalent) - see build_lookup."""
+    this stay_date (and its STLY equivalent) - see build_lookup.
+
+    include_outcome=False skips finalRooms/stlyFinal/pickup (set to None) -
+    only build_training_rows()/build_price_rows() need them, as the
+    regression's dependent variable; model.predict_final_rooms() only ever
+    reads the OTB-based FEATURES, never these. Skipping them matters for
+    forecast_for_dates(): stly_final's as_of (last year's equivalent date,
+    "+1 day") is the one lookup whose as_of genuinely varies across every
+    stay date in a batch (every other lookup collapses to a small, cheaply
+    memoized set of as_of values anchored to "today") - computing it for
+    100+ future stay dates neither Phase 1 nor the shadow BAR page actually
+    uses turned a page load back into a double-digit-second request even
+    after batching aggregate() itself."""
     today = today or be._today()
     as_of_date = date.fromisoformat(stay_date) - timedelta(days=lead)
     if as_of_date > today:
@@ -130,9 +142,14 @@ def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None)
     ly_as_of_date = ly_day - timedelta(days=lead)
     has_stly = ly_as_of_date <= today
     stly_otb = lookup.rooms(ly_day.isoformat(), ly_as_of_date.isoformat(), room_type) if has_stly else 0
-    stly_final = lookup.final_rooms(ly_day.isoformat(), room_type, today) if has_stly else 0
 
-    final_rooms = lookup.final_rooms(stay_date, room_type, today)
+    final_rooms = stly_final = None
+    pickup = None
+    if include_outcome:
+        stly_final = lookup.final_rooms(ly_day.isoformat(), room_type, today) if has_stly else 0
+        final_rooms = lookup.final_rooms(stay_date, room_type, today)
+        pickup = final_rooms - otb
+
     tier = season_calendar.tier_for_date(day, periods)
     dow, month = day.weekday(), day.month
 
@@ -144,7 +161,7 @@ def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None)
         "monthSin": math.sin(2 * math.pi * month / 12), "monthCos": math.cos(2 * math.pi * month / 12),
         "seasonHigh": 1 if tier == "High" else 0, "seasonPeak": 1 if tier == "Peak" else 0,
         "seasonShoulder": 1 if tier == "Shoulder" else 0,
-        "finalRooms": final_rooms, "pickup": final_rooms - otb,
+        "finalRooms": final_rooms, "pickup": pickup,
         "quality": be._quality(as_of, coverage, lookup.history),
     }
 

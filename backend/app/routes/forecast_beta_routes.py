@@ -14,7 +14,11 @@ from ..revenue import booking_events as be
 
 bp = Blueprint('forecast_beta', __name__)
 
-DEFAULT_FORECAST_DAYS = 90
+# A smaller default window keeps the page's initial load fast - gunicorn
+# runs this app as --workers 1 --threads 8, so CPU-bound requests (this is
+# one) effectively serialize under the GIL rather than running in parallel;
+# a wider range is still one URL param away for anyone who wants it.
+DEFAULT_FORECAST_DAYS = 30
 
 
 def _error(message, status=400):

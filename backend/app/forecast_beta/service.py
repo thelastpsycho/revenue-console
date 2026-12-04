@@ -136,7 +136,8 @@ def forecast_for_dates(start_date, end_date, room_type=None, lead_buckets=beta_d
             stay_date = day.isoformat()
             lead_days = (day - today).days
             if lead_days >= 0:
-                row = beta_dataset.build_row(stay_date, lead_days, rt, periods, coverage, lookup, today)
+                row = beta_dataset.build_row(stay_date, lead_days, rt, periods, coverage, lookup, today,
+                                             include_outcome=False)
                 if row is not None:
                     predicted_final = beta_model.predict_final_rooms(rt, row, lead_buckets)
                     capacity = shadow_bar.ROOM_CAPS.get(rt)

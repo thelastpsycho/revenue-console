@@ -342,7 +342,9 @@ function localIsoDate(d: Date) {
 
 const roomType = ref('')
 const startDate = ref(localIsoDate(new Date()))
-const endDate = ref(localIsoDate(new Date(Date.now() + 90 * 86400000)))
+// Matches the backend's DEFAULT_FORECAST_DAYS - a wider range can be picked
+// manually, but costs more against real booking history (see forecast_beta_routes.py).
+const endDate = ref(localIsoDate(new Date(Date.now() + 30 * 86400000)))
 
 const busy = ref(false)
 const loadError = ref('')

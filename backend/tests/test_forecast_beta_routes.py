@@ -60,7 +60,8 @@ def test_forecast_succeeds_with_permission_and_defaults_the_date_range():
     body = resp.get_json()
     assert body["status"] == "success"
     assert body["start"] == TODAY.isoformat()
-    assert body["end"] == (TODAY + timedelta(days=90)).isoformat()
+    from app.routes import forecast_beta_routes
+    assert body["end"] == (TODAY + timedelta(days=forecast_beta_routes.DEFAULT_FORECAST_DAYS)).isoformat()
     # no model trained yet - every row reports unavailable rather than erroring
     assert all(not row["modelAvailable"] for row in body["forecast"])
 
