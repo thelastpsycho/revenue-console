@@ -131,6 +131,7 @@ def forecast_for_dates(start_date, end_date, room_type=None, lead_buckets=beta_d
     lookup = beta_dataset.build_lookup(max(start, today), end)
     out = []
     for rt in ([room_type] if room_type else list(ROOM_TYPES)):
+        models = beta_model.models_for_room_type(rt)  # one query, not one per row
         day = start
         while day <= end:
             stay_date = day.isoformat()
@@ -139,7 +140,7 @@ def forecast_for_dates(start_date, end_date, room_type=None, lead_buckets=beta_d
                 row = beta_dataset.build_row(stay_date, lead_days, rt, periods, coverage, lookup, today,
                                              include_outcome=False)
                 if row is not None:
-                    predicted_final = beta_model.predict_final_rooms(rt, row, lead_buckets)
+                    predicted_final = beta_model.predict_final_rooms_cached(models, row, lead_buckets)
                     capacity = shadow_bar.ROOM_CAPS.get(rt)
                     out.append({
                         "stayDate": stay_date, "roomType": rt, "leadDays": lead_days,

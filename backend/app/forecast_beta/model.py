@@ -105,10 +105,34 @@ def nearest_lead_bucket(lead_days, lead_buckets):
 def predict_final_rooms(room_type, row, lead_buckets):
     """Predicted final rooms for a dataset row, using the model for the
     nearest lead bucket <= its own. Returns None if that model hasn't been
-    trained yet."""
+    trained yet.
+
+    Opens a fresh SQLite connection every call (via load_model) - fine for
+    one-off use, but a batch caller (forecast_for_dates et al.) looping this
+    over many rows should use models_for_room_type()/predict_final_rooms_cached()
+    instead: profiled directly against production, re-querying per row (even
+    though only a handful of distinct lead buckets exist) was the single
+    biggest remaining cost after the per-row booking_events scans were fixed."""
     bucket = nearest_lead_bucket(row["leadBucket"], lead_buckets)
     model = load_model(room_type, bucket)
     if model is None:
         return None
     coefficients = np.array(model["coefficients"])
+    return row["otb"] + predict_pickup(coefficients, row)
+
+
+def models_for_room_type(room_type):
+    """{lead_bucket: coefficients ndarray} for every trained model of this
+    room type, loaded with one query - see predict_final_rooms_cached()."""
+    return {m["leadBucket"]: np.array(m["coefficients"]) for m in list_models(room_type)}
+
+
+def predict_final_rooms_cached(models, row, lead_buckets):
+    """Like predict_final_rooms(), but against a pre-loaded {lead_bucket:
+    coefficients} dict (models_for_room_type()) instead of a fresh database
+    query on every call."""
+    bucket = nearest_lead_bucket(row["leadBucket"], lead_buckets)
+    coefficients = models.get(bucket)
+    if coefficients is None:
+        return None
     return row["otb"] + predict_pickup(coefficients, row)
