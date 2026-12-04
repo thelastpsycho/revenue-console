@@ -257,6 +257,7 @@ const navigationAreas: NavArea[] = [
       { name: "Pickup by month", href: "/rms/pick-up", icon: ArrowTrendingUpIcon, permission: "view_rms" },
       { name: "Company analytics", href: "/rms/company-analytics", icon: BuildingOffice2Icon, permission: "view_rms" },
       { name: "Nationality analytics", href: "/rms/nationality-analytics", icon: GlobeAltIcon, permission: "view_rms" },
+      { name: "Forecast & pricing", href: "/beta/forecast", icon: SparklesIcon, permission: "view_forecast_beta", badge: "beta" },
     ],
   },
   {
@@ -339,12 +340,6 @@ const navigationAreas: NavArea[] = [
           { name: "Legacy pipeline", href: "/pipeline", permission: "run_pipeline" },
         ],
       },
-    ],
-  },
-  {
-    name: "Beta",
-    items: [
-      { name: "Forecast & pricing", href: "/beta/forecast", icon: SparklesIcon, permission: "view_forecast_beta", badge: "beta" },
     ],
   },
   {
