@@ -125,10 +125,10 @@ def forecast_for_dates(start_date, end_date, room_type=None, lead_buckets=beta_d
     coverage = be.status()["coverageFrom"]
     start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
     # Every row's OTB as_of works out to "today" (lead_days = day - today),
-    # so the history only needs to cover [today, end] (plus its STLY range),
+    # so the lookup only needs to cover [today, end] (plus its STLY range),
     # not [start, end] - a start_date far in the past would otherwise filter
     # in reservations never actually queried.
-    lookup = beta_dataset.RoomsLookup(beta_dataset.build_history_for_range(max(start, today), end))
+    lookup = beta_dataset.build_lookup(max(start, today), end)
     out = []
     for rt in ([room_type] if room_type else list(ROOM_TYPES)):
         day = start

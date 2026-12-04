@@ -43,7 +43,7 @@ def api_row(rid, booked, arrival, departure, status="D", type_id="DLT", rate=1_0
 
 def _lookup_for(day):
     """A RoomsLookup covering just `day` (and its STLY equivalent)."""
-    return ds.RoomsLookup(ds.build_history_for_range(day, day))
+    return ds.build_lookup(day, day)
 
 
 def test_room_type_label_is_translated_to_pms_type_code():
@@ -137,21 +137,31 @@ def test_group_share_reflects_group_block_bookings():
     assert row["groupShare"] == pytest.approx(0.5)
 
 
-def test_batch_of_rows_scales_with_a_large_unrelated_history():
-    """The regression this test guards against: on_the_books() re-filters
-    the entire cached history on every call, so a 90-day x 2-lead batch
-    against thousands of reservations spread across years used to take
-    minutes, not milliseconds - this seeds a sizeable, mostly-irrelevant
-    history (reservations years away from the window being queried) and
-    asserts a realistic forecast-sized batch stays fast."""
+def test_batch_of_rows_scales_with_a_large_history():
+    """The regression this test guards against (found twice against real
+    production data): on_the_books() re-filters the entire cached history
+    on every call (fixed by filtering once per batch), and even after that,
+    aggregate() re-scans the whole filtered state on every single-day call
+    (fixed by aggregating the whole batch's date span once per as_of and
+    looking up individual days from that). Seeds a sizeable history, most of
+    it years away from the window queried, plus real activity inside that
+    window, and asserts a realistic forecast-sized batch (90 days, several
+    leads - every future day's OTB lookup shares the same as_of, "today")
+    stays well under a second."""
     rows = []
     rid = 1
-    # ~4000 reservations spread across 3 years, almost none of which touch
-    # the 90-day window queried below.
-    for offset in range(0, 1100, 1):
+    # ~4400 reservations spread across 3 years, mostly irrelevant to the window below.
+    for offset in range(0, 1100):
         stay = date(2023, 1, 1) + timedelta(days=offset)
         for _ in range(4):
             rows.append(api_row(rid, (stay - timedelta(days=30)).isoformat(), stay.isoformat(),
+                                (stay + timedelta(days=1)).isoformat()))
+            rid += 1
+    # Real activity inside the window this batch actually queries.
+    for offset in range(0, 90):
+        stay = TODAY + timedelta(days=offset)
+        for _ in range(10):
+            rows.append(api_row(rid, (stay - timedelta(days=45)).isoformat(), stay.isoformat(),
                                 (stay + timedelta(days=1)).isoformat()))
             rid += 1
     be.upsert(rows)
@@ -159,7 +169,7 @@ def test_batch_of_rows_scales_with_a_large_unrelated_history():
     periods = sc.build_lookup()
     coverage = be.status()["coverageFrom"]
     start, end = TODAY, TODAY + timedelta(days=90)
-    lookup = ds.RoomsLookup(ds.build_history_for_range(start, end))
+    lookup = ds.build_lookup(start, end)
 
     t0 = time.time()
     built = 0
@@ -171,4 +181,4 @@ def test_batch_of_rows_scales_with_a_large_unrelated_history():
         day += timedelta(days=1)
     elapsed = time.time() - t0
     assert built > 0
-    assert elapsed < 3.0, f"a 90-day forecast-sized batch took {elapsed:.2f}s - the per-row filtering regression is back"
+    assert elapsed < 1.0, f"a 90-day forecast-sized batch took {elapsed:.2f}s - the per-row scan regression is back"

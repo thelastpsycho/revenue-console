@@ -4,19 +4,27 @@ aggregate / comparison_date) so the OTB and pickup figures here match what
 the RMS pace page would have shown at that lead time.
 
 Performance note (found the hard way against real production data -
-108k reservations): booking_events.on_the_books() is a convenience wrapper
-that calls version_history(ranges) on every single call, which re-filters
-the *entire* cached history from scratch each time (~0.3s against 108k
-reservations) even though the underlying history object itself is cached.
-Calling that 4+ times per (stay date, lead) row, across up to a few hundred
-rows, turned a page load into a multi-minute request that nginx killed at
-its proxy timeout. Fixed the same way booking_events.pace_table() already
-does it: filter the history ONCE per batch (build_history_for_range) to just
-the reservations whose stay overlaps the dates in play, then call
-state_as_of()/aggregate() directly against that already-small history -
-and memoize state_as_of() per as_of value, since many rows in a batch
-share the same as_of (e.g. every future stay date's OTB lookup in
-forecast_for_dates uses "today").
+108k reservations, two rounds of fixes before this held up):
+
+1. booking_events.on_the_books() is a convenience wrapper that calls
+   version_history(ranges) on every single call, which re-filters the
+   *entire* cached history from scratch each time (~0.3s against 108k
+   reservations) even though the underlying history object itself is
+   cached. Calling that 4+ times per (stay date, lead) row, across up to a
+   few hundred rows, turned a page load into a multi-minute request nginx
+   killed at its proxy timeout. Fixed by filtering the history ONCE per
+   batch (build_history_for_range), matching booking_events.pace_table().
+
+2. That alone wasn't enough: aggregate(state, day, day, as_of, ...) still
+   scans *every* active reservation in `state` on every call, even though
+   most rows in a batch share the same as_of (e.g. every future stay
+   date's OTB lookup in forecast_for_dates is anchored to "today") - the
+   expensive scan just moved from version_history() to aggregate(). Fixed
+   by calling aggregate() ONCE per distinct as_of, over the *whole* date
+   span the batch needs (aggregate already returns one dict per day for a
+   date range in a single pass - see booking_events.pace_table(), which
+   does exactly this), then looking up individual days from that cached
+   result instead of re-aggregating per day.
 
 Dependent variable is remaining pickup (final rooms - OTB at that lead),
 not final occupancy directly - more stable, per docs/forecast-beta-plan.md.
@@ -48,35 +56,37 @@ FEATURES = (
 ROOM_TYPE_CODES = {"Deluxe Room": "DLT", "Premiere Room": "PRKG"}
 
 
-def build_history_for_range(start, end):
-    """Pre-filters booking_events' cached history to just the reservations
-    whose stay overlaps [start,end] or its STLY-equivalent range - every
-    as_of lookup against a date in that window (regardless of the as_of
-    value itself) is safe against this one filtered object, since
-    version_history()'s filter is about arrival/departure overlap, not
-    as_of. Call this ONCE per batch, not per row."""
-    ly_start, ly_end = be.comparison_date(start, "weekday"), be.comparison_date(end, "weekday")
-    return be.version_history([(start.isoformat(), end.isoformat()), (ly_start.isoformat(), ly_end.isoformat())])
-
-
 class RoomsLookup:
-    """Rooms-on-the-books for a (day, as_of, room_type, group) query against
-    an already-filtered history, memoizing state_as_of() per as_of value -
-    the expensive part when the same as_of recurs across many rows in a batch."""
+    """Rooms-on-the-books for a (day, as_of, room_type, group) query,
+    against a history pre-filtered to the batch's date span (build_lookup),
+    memoizing both state_as_of() and the full aggregate() result per
+    (as_of, room_type, group) - the two expensive, full-history-scan steps -
+    so a batch of rows sharing the same as_of pays for each only once,
+    regardless of how many distinct days are queried against it."""
 
-    def __init__(self, history):
+    def __init__(self, history, span_start, span_end):
         self.history = history
+        self._span_start = span_start.isoformat()
+        self._span_end = span_end.isoformat()
         self._state_cache = {}
+        self._aggregate_cache = {}
 
     def _state(self, as_of):
         if as_of not in self._state_cache:
             self._state_cache[as_of] = be.state_as_of(self.history, as_of)
         return self._state_cache[as_of]
 
+    def _aggregated(self, as_of, room_type, group):
+        key = (as_of, room_type, group)
+        if key not in self._aggregate_cache:
+            state = self._state(as_of)
+            self._aggregate_cache[key] = be.aggregate(
+                state, self._span_start, self._span_end, as_of, room_type=room_type, group=group)
+        return self._aggregate_cache[key]
+
     def rooms(self, day, as_of, room_type=None, group=None):
         code = ROOM_TYPE_CODES.get(room_type, room_type)
-        state = self._state(as_of)
-        return be.aggregate(state, day, day, as_of, room_type=code, group=group).get(day, {}).get("rooms", 0)
+        return self._aggregated(as_of, code, group).get(day, {}).get("rooms", 0)
 
     def final_rooms(self, stay_date, room_type, today):
         """Rooms on the books "as observed on the stay date itself" (plus one
@@ -87,11 +97,23 @@ class RoomsLookup:
         return self.rooms(stay_date, final_as_of, room_type)
 
 
+def build_lookup(start, end):
+    """A RoomsLookup covering every stay date in [start,end] AND its
+    STLY-equivalent range - every rooms()/final_rooms() call in build_row()
+    for a stay_date in that window is safe against it, regardless of the
+    as_of value queried (version_history()'s filter, and the date span
+    aggregate() is asked to cover, are both about arrival/departure/stay-day
+    overlap, not as_of). Call this ONCE per batch, not per row."""
+    ly_start, ly_end = be.comparison_date(start, "weekday"), be.comparison_date(end, "weekday")
+    span_start, span_end = min(start, ly_start), max(end, ly_end)
+    history = be.version_history([(start.isoformat(), end.isoformat()), (ly_start.isoformat(), ly_end.isoformat())])
+    return RoomsLookup(history, span_start, span_end)
+
+
 def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None):
     """One training row, or None if this lead hasn't been reached yet for
-    this stay date (as_of would fall in the future). `lookup` must be a
-    RoomsLookup built from a history that covers this stay_date (and its
-    STLY equivalent) - see build_history_for_range."""
+    this stay date (as_of would fall in the future). `lookup` must cover
+    this stay_date (and its STLY equivalent) - see build_lookup."""
     today = today or be._today()
     as_of_date = date.fromisoformat(stay_date) - timedelta(days=lead)
     if as_of_date > today:
@@ -144,7 +166,7 @@ def build_training_rows(room_type, start_date=None, end_date=None, lead_buckets=
 
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    lookup = RoomsLookup(build_history_for_range(start, end))
+    lookup = build_lookup(start, end)
 
     rows = []
     day = start

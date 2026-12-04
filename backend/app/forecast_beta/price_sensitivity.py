@@ -61,7 +61,7 @@ def build_price_rows(room_type, control_lead=CONTROL_LEAD_DAYS, start_date=None,
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
     stay_dates = [date.fromisoformat(d) for d in latest_decision_by_date]
-    lookup = dataset.RoomsLookup(dataset.build_history_for_range(min(stay_dates), max(stay_dates)))
+    lookup = dataset.build_lookup(min(stay_dates), max(stay_dates))
 
     rows = []
     for stay_date, decision in latest_decision_by_date.items():
@@ -178,7 +178,7 @@ def recommended_bar(stay_date, room_type, control_lead=CONTROL_LEAD_DAYS):
     lead_days = max((stay_day - today).days, 0)
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    lookup = dataset.RoomsLookup(dataset.build_history_for_range(min(stay_day, today), max(stay_day, today)))
+    lookup = dataset.build_lookup(min(stay_day, today), max(stay_day, today))
     control_row = dataset.build_row(stay_date, lead_days, room_type, periods, coverage, lookup, today)
     if control_row is None:
         return {"available": False, "reason": "No OTB data available for this date yet."}
