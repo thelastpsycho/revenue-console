@@ -538,12 +538,35 @@ const capacities = computed(() => {
       if (r.roomCount != null) m[r.date] = r.roomCount;
   return m;
 });
+// Occupancy must come from the PMS's own forecast (ReportForecastOccupancy),
+// not from pace's confirmed-reservation count below: the PMS only counts
+// rooms actually blocked in inventory, which a reservation can lack until
+// closer to arrival, so OTB rooms reads a few points higher. Available
+// hotel-wide or per room type; market/nationality/group filters have no PMS
+// equivalent, so occupancy falls back to OTB rooms for those.
+const pmsRoomsSold = computed(() => {
+  const m: Record<string, number> = {};
+  if (loaded.value?.roomType) {
+    for (const r of forecast.value?.roomTypes || [])
+      if (r.typeId === loaded.value.roomType && r.rooms != null) m[r.date] = r.rooms;
+  } else
+    for (const r of forecast.value?.hotel || [])
+      if (r.roomsSold != null) m[r.date] = r.roomsSold;
+  return m;
+});
+const pmsComparable = computed(
+  () => !loaded.value?.marketId && !loaded.value?.nationalityIds && !loaded.value?.group,
+);
 const attention = computed(() =>
   rows.value.map((r) => {
     const h = hotelMap.value[r.date],
       a = availabilityMap.value[r.date],
       otb = currentRooms(r),
-      occ = ratio(otb, capacities.value[r.date] ?? null),
+      occSource =
+        pmsComparable.value && pmsRoomsSold.value[r.date] != null
+          ? pmsRoomsSold.value[r.date]
+          : otb,
+      occ = ratio(occSource, capacities.value[r.date] ?? null),
       occupancy = occ == null ? null : occ * 100,
       gap = difference(otb, r.stlyRooms),
       t = appliedSettings.value?.thresholds,

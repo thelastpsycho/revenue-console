@@ -15,7 +15,7 @@ def isolated(tmp_path, monkeypatch):
         be._set_meta(conn,'lastSuccessfulSync',be._now())
     def forecast(*args, **kwargs):
         days=[(date(2026,10,13)+__import__('datetime').timedelta(days=i)).isoformat() for i in range(30)]
-        return {'hotel':[{'date':d,'roomCount':10} for d in days], 'sections':{'hotel':{'stale':False,'refreshing':False,'fetchedAt':be._now(),'error':None}}}
+        return {'hotel':[{'date':d,'roomCount':10,'roomsSold':2} for d in days], 'sections':{'hotel':{'stale':False,'refreshing':False,'fetchedAt':be._now(),'error':None}}}
     monkeypatch.setattr(fc,'cached_forecast',forecast)
 
 
@@ -38,6 +38,24 @@ def test_briefing_uses_matching_windows_currency_and_budget(client):
     assert a['occupancy']==20 and a['revenue']==14000000+usd_revenue and a['adr']==pytest.approx(net_revenue/14)
     assert a['idrCoveragePct']==100 and a['budgetGap']==pytest.approx(14000000+usd_revenue-7*3000000)
     assert response.headers['Server-Timing'].startswith('report;dur=')
+
+
+def test_occupancy_follows_pms_roomsSold_not_pace_rooms(client, monkeypatch):
+    """Pace counts every confirmed reservation; the PMS's own forecast only
+    counts rooms actually blocked in inventory, which reads lower - the
+    briefing's occupancy must track the PMS figure, not pace's room count,
+    or it overstates occupancy relative to the Forecast tab."""
+    def forecast(*args, **kwargs):
+        days = [(date(2026, 10, 13) + __import__('datetime').timedelta(days=i)).isoformat() for i in range(30)]
+        return {'hotel': [{'date': d, 'roomCount': 10, 'roomsSold': 1} for d in days],
+                'sections': {'hotel': {'stale': False, 'refreshing': False, 'fetchedAt': be._now(), 'error': None}}}
+    monkeypatch.setattr(fc, 'cached_forecast', forecast)
+    be.upsert([api_row(1, '2026-09-01', '2026-10-13', '2026-11-12', rate=2000000),
+               api_row(2, '2026-09-01', '2026-10-13', '2026-11-12', rate=2000000)])
+    response = client.get('/api/rms/briefing')
+    a, _ = response.get_json()['periods']
+    assert a['rooms'] == 14  # pace: 2 confirmed reservations/night * 7 nights
+    assert a['occupancy'] == 10  # PMS: 1 room sold/night * 7 nights / (10 capacity * 7 nights)
 
 
 def test_missing_capacity_or_budget_is_unavailable(client,monkeypatch):

@@ -7,7 +7,7 @@ def _sum_known(rows, field):
     return sum(r[field] for r in rows) if rows and all(r.get(field) is not None for r in rows) else None
 
 
-def summarise(rows, capacity, start, days):
+def summarise(rows, capacity, pms_sold, start, days):
     selected = rows[:days]
     known = len(selected) == days and all(r['currentQuality'] != 'unavailable' for r in selected)
     rooms = sum(r['rooms'] for r in selected) if known else None
@@ -15,10 +15,15 @@ def summarise(rows, capacity, start, days):
     net_revenue = sum(r['netRevenue'] for r in selected) if known else None
     idr_rooms = sum(r['idrRooms'] for r in selected) if known else None
     total_capacity = sum(capacity[r['date']] for r in selected) if selected and all(capacity.get(r['date']) is not None for r in selected) else None
+    sold = sum(pms_sold[r['date']] for r in selected) if selected and all(pms_sold.get(r['date']) is not None for r in selected) else None
     budget = _sum_known(selected, 'budgetRevenue')
     end = (start + timedelta(days=days - 1)).isoformat()
     return {'days': days, 'start': start.isoformat(), 'end': end, 'rooms': rooms,
-            'occupancy': rooms / total_capacity * 100 if rooms is not None and total_capacity else None,
+            # Occupancy comes from the PMS's own ReportForecastOccupancy (roomsSold),
+            # not from pace's confirmed-reservation count: the PMS counts actual
+            # room-inventory blocks, which a reservation can lack until closer to
+            # arrival, so pace's "rooms" reads a few points higher - see booking_events.
+            'occupancy': sold / total_capacity * 100 if sold is not None and total_capacity else None,
             'capacity': total_capacity, 'revenue': revenue, 'adr': net_revenue / idr_rooms if net_revenue is not None and idr_rooms else None,
             'idrCoveragePct': idr_rooms / rooms * 100 if idr_rooms is not None and rooms else None,
             'pickupRooms': _sum_known(selected, 'pickupRooms') if known else None,
@@ -35,13 +40,15 @@ def briefing():
     forecast = rms_forecast.cached_forecast(today, 30, sections=("hotel",))
     hotel_state = forecast['sections']['hotel']
     capacity = {r['date']: r['roomCount'] for r in forecast['hotel']}
+    pms_sold = {r['date']: r['roomsSold'] for r in forecast['hotel']}
     sync = be.status()
     thresholds = rms_workspace.get_settings()['thresholds']
     attention = []
     for r in rows:
         reasons = []
         known = r['currentQuality'] != 'unavailable'
-        occ = r['rooms'] / capacity[r['date']] * 100 if known and capacity.get(r['date']) else None
+        sold = pms_sold.get(r['date'])
+        occ = sold / capacity[r['date']] * 100 if known and sold is not None and capacity.get(r['date']) else None
         if known and occ is not None and occ >= thresholds['occupancy']:
             reasons.append('High occupancy')
         if known and r['stlyRooms'] is not None and r['rooms'] - r['stlyRooms'] <= -thresholds['behindRooms'] and r['pickupRooms'] is not None and r['pickupRooms'] < thresholds['weakPickup']:
@@ -53,7 +60,7 @@ def briefing():
                               'pickupRooms': r['pickupRooms'], 'reasons': reasons,
                               'comparisonQuality': r['comparisonQuality']})
     return {'today': today.isoformat(), 'basis': 'Gross room-rate revenue; USD bookings converted to IDR at the configured mid rate. ADR is net of breakfast/tax-service rules, not gross.',
-            'pickupDays': 7, 'periods': [summarise(rows, capacity, today, n) for n in (7,30)],
+            'pickupDays': 7, 'periods': [summarise(rows, capacity, pms_sold, today, n) for n in (7,30)],
             'attention': attention, 'bookingSync': sync['lastSuccessfulSync'], 'bookingStale': sync['stale'],
             'bookingCoverage': sync['coverageFrom'], 'capacityState': hotel_state,
             'generatedAt': be._now(), 'warnings': [text for condition, text in (
