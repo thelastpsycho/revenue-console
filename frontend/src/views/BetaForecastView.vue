@@ -57,7 +57,8 @@
         <h2 class="text-sm font-semibold text-app-tertiary">Model health</h2>
       </div>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-xs">
+        <RmsSkeleton v-if="tablesLoading" variant="table" :count="3" :columns="8" />
+        <table v-else class="min-w-full divide-y divide-slate-200 text-xs">
           <thead class="bg-app-primary">
             <tr>
               <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
@@ -125,7 +126,8 @@
         </h2>
       </div>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-xs">
+        <RmsSkeleton v-if="tablesLoading" variant="table" :count="4" :columns="6" />
+        <table v-else class="min-w-full divide-y divide-slate-200 text-xs">
           <thead class="bg-app-primary">
             <tr>
               <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Date</th>
@@ -167,7 +169,8 @@
         </h2>
       </div>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-xs">
+        <RmsSkeleton v-if="tablesLoading" variant="table" :count="6" :columns="7" />
+        <table v-else class="min-w-full divide-y divide-slate-200 text-xs">
           <thead class="bg-app-primary">
             <tr>
               <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Date</th>
@@ -219,7 +222,8 @@
         <input v-model.number="rateCardForm.rate" type="number" min="0" step="1000" placeholder="Rate (IDR)" class="neu-input" required />
         <button type="submit" class="btn-primary py-1.5 text-xs" :disabled="busy">Save</button>
       </form>
-      <table class="min-w-full divide-y divide-slate-200">
+      <RmsSkeleton v-if="tablesLoading" variant="table" :count="3" :columns="3" />
+      <table v-else class="min-w-full divide-y divide-slate-200">
         <thead>
           <tr>
             <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
@@ -256,7 +260,8 @@
         directional rather than exact.
       </p>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200 text-xs">
+        <RmsSkeleton v-if="tablesLoading" variant="table" :count="4" :columns="5" />
+        <table v-else class="min-w-full divide-y divide-slate-200 text-xs">
           <thead class="bg-app-primary">
             <tr>
               <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Stay date</th>
@@ -291,7 +296,8 @@
           Run sensitivity
         </button>
       </div>
-      <table class="min-w-full divide-y divide-slate-200">
+      <RmsSkeleton v-if="tablesLoading" variant="table" :count="2" :columns="5" />
+      <table v-else class="min-w-full divide-y divide-slate-200">
         <thead>
           <tr>
             <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
@@ -367,81 +373,161 @@
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Forecast</h3>
             <p class="text-slate-600">
-              For each future date, OTB is what's on the books today; Forecast final is a small regression model's
-              prediction of the eventual outcome, built from OTB, trailing pickup, same-time-last-year pace, season
-              and day of week. "No model" means that lead bucket hasn't been trained yet - press Train models below.
+              <strong>OTB</strong> (on the books) is a plain count of confirmed reservations for that exact date,
+              counted the same way the RMS Pace page counts them - tentative holds, waiting-list entries, no-shows,
+              cancellations and complimentary/house-use rooms are all left out, so this is "real, paying, likely to
+              show up" demand only.
+            </p>
+            <p class="mt-2 text-slate-600">
+              <strong>Pickup (7d)</strong> is that same count compared against what it was exactly 7 days ago for the
+              same date - the difference is how many rooms were added (or lost, if negative) in the last week.
+              <strong>STLY OTB</strong> looks at the identical date one year ago, matched by weekday rather than
+              calendar date (so a Friday is compared to a Friday), at the same number of days before arrival - a
+              like-for-like read on whether this year is pacing ahead of or behind last year.
+            </p>
+            <p class="mt-2 text-slate-600">
+              <strong>Forecast final</strong> comes from a small statistical model that looks at today's OTB, last
+              week's pickup, last year's pace at this same lead time, the day of the week, the month, what share of
+              today's bookings are part of a group block (group business tends to behave differently from everyday
+              leisure/corporate demand), and whether the date falls in a Shoulder/High/Peak period on the season
+              calendar. It was trained by looking at every past date that has already played out and learning, on
+              average, how much more pickup tends to arrive between "this point" and arrival day given those same
+              conditions - then it adds that expected extra pickup on top of today's OTB. A separate version of this
+              model exists for every lead-time bucket (0, 3, 7, 14, 21, 30, 45, 60, 90, 120 and 180 days before
+              arrival), because how much a date's final number can still move looks completely different the day of
+              arrival versus six months out. A date that doesn't land exactly on one of those bucket numbers (e.g. 10
+              days out) uses whichever trained bucket is the closest match without being further from arrival than
+              the date actually is (here, the 7-day bucket, not 14). <strong>Forecast occ.</strong> is just that
+              predicted final number divided by the room type's total room count. "No model" means that bucket hasn't been
+              trained yet - press Train models below.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Shadow BAR</h3>
             <p class="text-slate-600">
-              Live BAR is whatever the last pipeline run actually decided. Shadow BAR is what the same matrix would
-              choose if it priced on the <em>forecast</em> instead of today's OTB - a read-only, parity-tested copy
-              of the live yield engine's logic, never the engine itself. A highlighted Shadow BAR means the two
-              disagree; the Reason column explains why (which demand band each occupancy falls into).
+              Live BAR is read straight from the last pipeline run's saved decision for that date - nothing is
+              recalculated. Shadow BAR runs the exact same two-step logic the live pipeline uses, a read-only copy
+              never the engine itself, but hands it the forecast instead of today's OTB:
+            </p>
+            <ol class="mt-2 list-decimal space-y-1 pl-5 text-slate-600">
+              <li>
+                Forecasted occupancy picks a demand band - 70% or below is Low, up to 85% is Medium, above that is
+                High - and that band, crossed with the date's season tier (Normal/Shoulder/High/Peak), looks up a
+                starting BAR level from a fixed pricing grid (e.g. Normal season at High demand starts at BAR4;
+                Peak season at High demand starts at BAR2).
+              </li>
+              <li>
+                That starting level is then adjusted for scarcity: if the forecasted remaining rooms fall under 20%
+                of that room type's capacity, the price steps up one level (toward BAR2); under 5% remaining, it
+                steps up two levels - with a floor so Normal season never goes cheaper than BAR3, and nothing ever
+                beats BAR2.
+              </li>
+            </ol>
+            <p class="mt-2 text-slate-600">
+              A highlighted Shadow BAR means it landed on a different level than Live BAR; the Reason column spells
+              out which demand band each occupancy number (today's vs. forecasted) fell into.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Alerts</h3>
             <p class="text-slate-600">
-              A quick-look heuristic, not a statistically tuned anomaly detector: <strong>Running hot</strong> means
-              the last 7 days already picked up more than half of the pickup the model still expects before the stay
-              date; <strong>Running cold</strong> means no pickup at all in the last 7 days with the model still
-              expecting a meaningful amount and less than 30 days left.
+              A quick-look heuristic, not a statistically tuned anomaly detector. <strong>Running hot</strong>
+              triggers when this date's last-7-days pickup is already more than half of the additional pickup the
+              model still expects between now and arrival - booking faster than the model assumed.
+              <strong>Running cold</strong> triggers when there's been zero pickup in the last 7 days, the model
+              still expects a meaningful amount (5 or more rooms), and fewer than 30 days are left to get there.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Model health</h3>
             <p class="text-slate-600">
-              <strong>MAE</strong> (Mean Absolute Error) is the average miss, in room-nights, from a walk-forward
-              backtest: train on earlier months, predict a later one never trained on, repeat. <strong>MAE
-              model</strong> is this forecast's error; <strong>MAE STLY</strong>/<strong>MAE naive</strong> are two
-              baselines (same-time-last-year pace, and OTB + average historical pickup). "Beats baselines" only
-              turns green once the model's MAE is lower than both - that's the bar before a forecast counts as a
-              real recommendation rather than a curiosity.
+              <strong>MAE</strong> (Mean Absolute Error) comes from a "walk-forward" backtest: pretend you're
+              standing at the start of some past month with only the data that would have genuinely been available
+              then, train the model, and use it to predict every date in the <em>next</em> month - one it has never
+              seen the outcome of. Move forward a month, retrain with that extra month now known, predict the next
+              one, and repeat all the way up to the present. Once each predicted date has actually happened, compare
+              the prediction to the real final room count and take the size of the miss (always counted as positive,
+              whichever direction it went).
+            </p>
+            <p class="mt-2 text-slate-600">
+              <strong>MAE model</strong> is the average of all those misses, in room-nights, for this forecast.
+              <strong>MAE STLY</strong> and <strong>MAE naive</strong> run the identical exercise using two simpler
+              rule-of-thumb methods instead, so there's something to measure the model against: STLY assumes this
+              year's booking pace will convert to a final number the same way last year's did; naive just adds the
+              typical historical pickup for that lead time and weekday on top of today's OTB, no model involved.
+              <strong>Beats baselines</strong> only turns green once the model's own miss is smaller than both of
+              those - the minimum bar for trusting it at all, not a promise that the forecast is highly accurate.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Rate card</h3>
             <p class="text-slate-600">
-              Nothing else in this console stores an actual price per BAR level - D-EDGE holds that externally. This
-              is a manually-entered BAR level → IDR rate mapping, used only to compute the comp-set gap and the
-              price-sensitivity revenue estimate below. Edit it here when a rate changes.
+              Nothing else in this console stores an actual price per BAR level - D-EDGE holds that externally, and
+              this beta has no other way to know it. This is a manually-entered BAR level → IDR rate mapping, kept
+              only so the two sections below have a real currency number to calculate against; it's never pushed
+              anywhere and only as accurate as the last time someone updated it here.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Comp-set rates</h3>
             <p class="text-slate-600">
-              A daily rate-shopping report, read over IMAP from a mailbox folder ("Ingest now" checks for a new one
-              now rather than waiting for the next scheduled check). One caveat worth knowing: this report shops the
-              lowest rate at <em>any</em> meal basis, not one locked to match our BAR, so treat the gap as
-              directional rather than exact.
+              A daily rate-shopping report for a handful of competitor hotels (plus our own, for reference), read
+              over IMAP from a mailbox folder a mail rule filters it into - "Ingest now" checks for a new one
+              immediately instead of waiting for the next scheduled check. The gap percentage is simply our rate-card
+              price for that BAR level, divided by either the average or the single lowest of that day's competitor
+              rates, minus one - e.g. our 2,200,000 against a 2,000,000 average works out to a 10% gap.
+            </p>
+            <p class="mt-2 text-slate-600">
+              One real caveat: this particular report shops the lowest rate available at <em>any</em> meal basis, not
+              one locked to match our BAR's board basis, so that gap is directional ("we look roughly 10% above the
+              market") rather than an exact apples-to-apples comparison.
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">Price sensitivity</h3>
             <p class="text-slate-600">
-              Once enough BAR history and comp-set rates exist ("Days covered" reaching the minimum), a second
-              regression estimates rooms gained or lost per BAR rank and per 10% comp-set gap, controlling for normal
-              demand swings so it isn't just learning "busy dates get priced higher". "Recommend BAR" then picks the
-              rate-card level expected to maximize revenue for one date, never going below that date's season BAR2
-              floor.
+              The hard part this tries to solve: a hotel naturally charges more on dates that are already going to
+              sell well, so simply comparing "higher price → more rooms sold" across history would wrongly give
+              price all the credit for demand that was going to show up anyway. To separate the two, for every past
+              date where both the BAR level actually charged and the eventual outcome are known, it first computes
+              <em>actual final rooms minus what the ordinary Forecast model above would have predicted anyway</em>,
+              using a fixed 30-days-out lookout point as a stable reference that's less distorted by last-minute,
+              scarcity-driven price moves. What's left over - the "surprise", positive or negative - is the part of
+              the outcome that season, weekday and pace don't already explain.
+            </p>
+            <p class="mt-2 text-slate-600">
+              It then checks whether that leftover surprise lines up with which BAR level was actually charged that
+              day, across every such date: if cheaper levels consistently come with a bigger positive surprise and
+              pricier ones with a smaller or negative one, that's evidence of a genuine price effect, separate from
+              the date just being naturally busy. The same check runs against the comp-set gap. The result reads as,
+              for example, "roughly 2 extra room-nights sold per one BAR level cheaper" - and is only shown at all
+              once at least 270 days of both BAR history and comp-set rates exist to learn from (a practical "about a
+              season's worth" cutoff, not a scientifically derived minimum).
+            </p>
+            <p class="mt-2 text-slate-600">
+              <strong>Recommend BAR</strong> takes that per-level relationship, applies it on top of the ordinary
+              demand forecast for one chosen date, and for every level on the rate card estimates the resulting room
+              count and multiplies it by that level's price - then picks whichever level comes out with the highest
+              total expected revenue, while still refusing to drop below that date's season price floor (the same
+              rule the live pipeline itself follows: Normal season can never price down to BAR2).
             </p>
           </section>
 
           <section>
             <h3 class="mb-1 font-semibold text-slate-900">The three buttons</h3>
             <p class="text-slate-600">
-              <strong>Parse BAR history</strong> reads the Fast Pipeline's own run logs for BAR decisions (cheap, do
-              this first). <strong>Train models</strong> and <strong>Run backtest</strong> can take a while against a
-              real booking history, so they run in the background - the button stays busy until the job finishes,
-              then the page refreshes itself.
+              <strong>Parse BAR history</strong> reads the Fast Pipeline's own run logs line by line and pulls out
+              the per-date BAR decisions it already printed - cheap, and worth doing first since everything else
+              (Shadow BAR, Price sensitivity) depends on that history existing. <strong>Train models</strong> and
+              <strong>Run backtest</strong> repeat their calculation across months of real booking history, which can
+              take a while, so they run in the background - the button stays busy until the job finishes, then the
+              page refreshes itself with the new results.
             </p>
           </section>
         </div>
@@ -455,12 +541,16 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { QuestionMarkCircleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import axios from '../plugins/axios'
 import PageHeader from '../components/PageHeader.vue'
+import RmsSkeleton from '../components/RmsSkeleton.vue'
 
 function localIsoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 const howItWorksOpen = ref(false)
+// Separate from `busy`: this only covers loadAll()'s own fetch, so a long
+// Train/Backtest poll doesn't blank out tables that haven't actually changed.
+const tablesLoading = ref(false)
 
 const roomType = ref('')
 const startDate = ref(localIsoDate(new Date()))
@@ -551,6 +641,7 @@ function mergeSensitivity(results: any[], sufficiency: any[]): SensitivitySummar
 
 async function loadAll() {
   busy.value = true
+  tablesLoading.value = true
   loadError.value = ''
   const params = { start: startDate.value, end: endDate.value, roomType: roomType.value || undefined }
   try {
@@ -576,6 +667,7 @@ async function loadAll() {
     loadError.value = message(err, 'Could not load the forecast beta data.')
   } finally {
     busy.value = false
+    tablesLoading.value = false
   }
 }
 
