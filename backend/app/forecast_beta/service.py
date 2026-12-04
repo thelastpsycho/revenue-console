@@ -2,12 +2,16 @@
 shadow BAR comparison, alerts and model health. Every function here is
 read-only towards every database except forecast_beta.db itself.
 
-Training/backtesting run synchronously (no background thread, unlike e.g.
-booking_events.start_sync) - this is a manually-triggered beta action, not a
-page-load path, and callers bound the date range they ask for."""
+Training/backtesting over a real multi-month window touches enough
+distinct (stay date, lead, as_of) combinations that it can run for minutes
+against a large booking history - too long for a synchronous HTTP request
+(nginx's own proxy timeout killed it in production at ~60s). start_train()/
+start_backtest() run the job in a background thread and poll via
+job_status(), the same pattern booking_events.start_sync() already uses."""
 
 import sqlite3
-from datetime import date, timedelta
+import threading
+from datetime import date, datetime, timedelta, timezone
 
 from ..infrastructure.paths import get_data_path
 from ..revenue import booking_events as be
@@ -49,6 +53,49 @@ def run_backtest(room_type=None, lead_buckets=beta_dataset.LEAD_BUCKETS, start_d
     return results
 
 
+_job_lock = threading.Lock()
+_job_status = {"running": False, "kind": None, "startedAt": None, "finishedAt": None,
+               "results": None, "error": None}
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def job_status():
+    with _job_lock:
+        return dict(_job_status)
+
+
+def _run_job(kind, fn, *args):
+    error, results = None, None
+    try:
+        results = fn(*args)
+    except Exception as exc:  # keep the status honest on anything unexpected, mirroring booking_events._run_sync
+        error = f"{type(exc).__name__}: {exc}"
+    with _job_lock:
+        _job_status.update(running=False, finishedAt=_now(), results=results, error=error)
+
+
+def _start_job(kind, fn, *args):
+    """Starts `kind` ("train"/"backtest") in a background thread. Returns
+    False (does not start a second job) if one is already running."""
+    with _job_lock:
+        if _job_status["running"]:
+            return False
+        _job_status.update(running=True, kind=kind, startedAt=_now(), finishedAt=None, results=None, error=None)
+    threading.Thread(target=_run_job, args=(kind, fn, *args), daemon=True, name=f"forecast-beta-{kind}").start()
+    return True
+
+
+def start_train(room_type=None, lead_buckets=beta_dataset.LEAD_BUCKETS, start_date=None, end_date=None):
+    return _start_job("train", train_models, room_type, lead_buckets, start_date, end_date)
+
+
+def start_backtest(room_type=None, lead_buckets=beta_dataset.LEAD_BUCKETS, start_date=None, end_date=None):
+    return _start_job("backtest", run_backtest, room_type, lead_buckets, start_date, end_date)
+
+
 def _live_snapshot(start_date, end_date):
     """Reads the live yield engine's own output table (read-only) for
     Season, Occupancy and remaining inventory/BAR per date - the only source
@@ -76,16 +123,20 @@ def forecast_for_dates(start_date, end_date, room_type=None, lead_buckets=beta_d
     today = be._today()
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    history = be.version_history()
+    start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
+    # Every row's OTB as_of works out to "today" (lead_days = day - today),
+    # so the history only needs to cover [today, end] (plus its STLY range),
+    # not [start, end] - a start_date far in the past would otherwise filter
+    # in reservations never actually queried.
+    lookup = beta_dataset.RoomsLookup(beta_dataset.build_history_for_range(max(start, today), end))
     out = []
     for rt in ([room_type] if room_type else list(ROOM_TYPES)):
-        day = date.fromisoformat(start_date)
-        end = date.fromisoformat(end_date)
+        day = start
         while day <= end:
             stay_date = day.isoformat()
             lead_days = (day - today).days
             if lead_days >= 0:
-                row = beta_dataset.build_row(stay_date, lead_days, rt, periods, coverage, history, today)
+                row = beta_dataset.build_row(stay_date, lead_days, rt, periods, coverage, lookup, today)
                 if row is not None:
                     predicted_final = beta_model.predict_final_rooms(rt, row, lead_buckets)
                     capacity = shadow_bar.ROOM_CAPS.get(rt)

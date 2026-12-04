@@ -100,8 +100,10 @@ def train():
         room_type = _room_type(body)
     except ValueError as exc:
         return _error(str(exc))
-    results = service.train_models(room_type, start_date=body.get("startDate"), end_date=body.get("endDate"))
-    return jsonify({"status": "success", "results": results})
+    started = service.start_train(room_type, start_date=body.get("startDate"), end_date=body.get("endDate"))
+    if not started:
+        return _error("A training or backtest job is already running - check /job-status", 409)
+    return jsonify({"status": "success", "started": True})
 
 
 @bp.route('/api/forecast-beta/backtest', methods=['POST'])
@@ -112,8 +114,16 @@ def backtest():
         room_type = _room_type(body)
     except ValueError as exc:
         return _error(str(exc))
-    results = service.run_backtest(room_type, start_date=body.get("startDate"), end_date=body.get("endDate"))
-    return jsonify({"status": "success", "results": results})
+    started = service.start_backtest(room_type, start_date=body.get("startDate"), end_date=body.get("endDate"))
+    if not started:
+        return _error("A training or backtest job is already running - check /job-status", 409)
+    return jsonify({"status": "success", "started": True})
+
+
+@bp.route('/api/forecast-beta/job-status', methods=['GET'])
+@require_permission('view_forecast_beta')
+def job_status_route():
+    return jsonify({"status": "success", "job": service.job_status()})
 
 
 @bp.route('/api/forecast-beta/parse-bar-history', methods=['POST'])

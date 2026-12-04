@@ -56,9 +56,12 @@ def build_price_rows(room_type, control_lead=CONTROL_LEAD_DAYS, start_date=None,
         if existing is None or row["run_id"] > existing["run_id"]:
             latest_decision_by_date[row["stay_date"]] = row
 
+    if not latest_decision_by_date:
+        return []
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    history = be.version_history()
+    stay_dates = [date.fromisoformat(d) for d in latest_decision_by_date]
+    lookup = dataset.RoomsLookup(dataset.build_history_for_range(min(stay_dates), max(stay_dates)))
 
     rows = []
     for stay_date, decision in latest_decision_by_date.items():
@@ -67,7 +70,7 @@ def build_price_rows(room_type, control_lead=CONTROL_LEAD_DAYS, start_date=None,
         bar_rank = shadow_bar.BAR_RATE_ORDER.get(decision["final_bar"])
         if bar_rank is None:
             continue
-        control_row = dataset.build_row(stay_date, control_lead, room_type, periods, coverage, history, today)
+        control_row = dataset.build_row(stay_date, control_lead, room_type, periods, coverage, lookup, today)
         if control_row is None:
             continue
         predicted_final = beta_model.predict_final_rooms(room_type, control_row, dataset.LEAD_BUCKETS)
@@ -171,11 +174,12 @@ def recommended_bar(stay_date, room_type, control_lead=CONTROL_LEAD_DAYS):
         return {"available": False, "reason": "No rate card entries for this room type yet."}
 
     today = be._today()
-    lead_days = max((date.fromisoformat(stay_date) - today).days, 0)
+    stay_day = date.fromisoformat(stay_date)
+    lead_days = max((stay_day - today).days, 0)
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    history = be.version_history()
-    control_row = dataset.build_row(stay_date, lead_days, room_type, periods, coverage, history, today)
+    lookup = dataset.RoomsLookup(dataset.build_history_for_range(min(stay_day, today), max(stay_day, today)))
+    control_row = dataset.build_row(stay_date, lead_days, room_type, periods, coverage, lookup, today)
     if control_row is None:
         return {"available": False, "reason": "No OTB data available for this date yet."}
     baseline = beta_model.predict_final_rooms(room_type, control_row, dataset.LEAD_BUCKETS)

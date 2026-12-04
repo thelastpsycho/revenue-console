@@ -2,6 +2,7 @@
 synthetic booking cache, the shadow BAR comparison against a synthetic live
 inventory_allocation.db snapshot, and the alerts heuristic."""
 import sqlite3
+import time
 from datetime import date, timedelta
 
 import pytest
@@ -23,6 +24,9 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "get_data_path", lambda name: str(tmp_path / name))
     monkeypatch.setattr(be, "_today", lambda: TODAY)
     monkeypatch.setattr(be, "_company_backfill_attempted", False)
+    with service._job_lock:
+        service._job_status.update(running=False, kind=None, startedAt=None, finishedAt=None,
+                                   results=None, error=None)
     return tmp_path
 
 
@@ -130,3 +134,44 @@ def test_get_model_health_reports_models_backtests_and_parser_state():
     health = service.get_model_health("Deluxe Room")
     assert len(health["models"]) == 1
     assert health["parser"]["runsParsed"] == 0
+
+
+def _wait_for_job(timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = service.job_status()
+        if not job["running"]:
+            return job
+        time.sleep(0.01)
+    raise AssertionError("background job did not finish in time")
+
+
+def test_start_train_runs_in_the_background_and_reports_results():
+    _seed_bookings()
+    assert service.job_status()["running"] is False
+    started = service.start_train(room_type="Deluxe Room", lead_buckets=(0,),
+                                  start_date=(TODAY - timedelta(days=120)).isoformat())
+    assert started is True
+
+    job = _wait_for_job()
+    assert job["kind"] == "train"
+    assert job["error"] is None
+    assert job["results"][0]["leadBucket"] == 0
+    assert beta_model.load_model("Deluxe Room", 0) is not None
+
+
+def test_start_train_refuses_a_second_job_while_one_is_running():
+    with service._job_lock:
+        service._job_status.update(running=True, kind="backtest")
+    assert service.start_train() is False
+    assert service.start_backtest() is False
+
+
+def test_job_runner_captures_an_unexpected_exception_without_crashing():
+    def _boom(*_args):
+        raise RuntimeError("synthetic failure")
+    started = service._start_job("train", _boom)
+    assert started is True
+    job = _wait_for_job()
+    assert job["error"] == "RuntimeError: synthetic failure"
+    assert job["results"] is None

@@ -1,5 +1,6 @@
 """Forecast-beta HTTP surface: permission gating, the kill switch, and that
 each route calls through to app.forecast_beta.service correctly."""
+import time
 from datetime import date, timedelta
 
 import pytest
@@ -30,6 +31,9 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("ALLOW_INSECURE_LOCAL_DEV", raising=False)
     from app.routes import forecast_beta_routes
     monkeypatch.setattr(forecast_beta_routes.service, "get_data_path", path)
+    with forecast_beta_routes.service._job_lock:
+        forecast_beta_routes.service._job_status.update(
+            running=False, kind=None, startedAt=None, finishedAt=None, results=None, error=None)
     return tmp_path
 
 
@@ -84,7 +88,18 @@ def test_parse_bar_history_route_runs_with_no_pipeline_runs_yet():
     assert resp.get_json()["results"] == []
 
 
-def test_train_route_trains_and_is_reflected_in_model_health():
+def _wait_for_job(client, timeout=5):
+    deadline = time.time() + timeout
+    job = None
+    while time.time() < deadline:
+        job = client.get("/api/forecast-beta/job-status").get_json()["job"]
+        if not job["running"]:
+            return job
+        time.sleep(0.01)
+    raise AssertionError("background job did not finish in time")
+
+
+def test_train_route_starts_a_background_job_reflected_in_model_health():
     c = _client(["view_forecast_beta"])
     rows = []
     rid = 1
@@ -104,12 +119,31 @@ def test_train_route_trains_and_is_reflected_in_model_health():
     be.upsert(rows)
 
     resp = c.post("/api/forecast-beta/train", json={
-        "roomType": "Deluxe Room", "startDate": (TODAY - timedelta(days=60)).isoformat(), "leadBuckets": [0],
+        "roomType": "Deluxe Room", "startDate": (TODAY - timedelta(days=60)).isoformat(),
     })
     assert resp.status_code == 200
+    assert resp.get_json()["started"] is True
+
+    job = _wait_for_job(c)
+    assert job["kind"] == "train"
+    assert job["error"] is None
+    assert any(r["leadBucket"] == 0 for r in job["results"])
 
     health = c.get("/api/forecast-beta/model-health?roomType=Deluxe Room").get_json()
     assert any(m["leadBucket"] == 0 for m in health["models"])
+
+
+def test_train_route_refuses_a_second_job_while_one_is_running():
+    from app.forecast_beta import service as beta_service
+    c = _client(["view_forecast_beta"])
+    with beta_service._job_lock:
+        beta_service._job_status.update(running=True, kind="train")
+    try:
+        resp = c.post("/api/forecast-beta/train", json={})
+        assert resp.status_code == 409
+    finally:
+        with beta_service._job_lock:
+            beta_service._job_status.update(running=False)
 
 
 def test_registered_permission_key_exists_in_the_catalog():

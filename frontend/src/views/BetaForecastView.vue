@@ -532,35 +532,55 @@ async function runParse() {
   }
 }
 
-async function runTrain() {
+// Training/backtesting can run for minutes against a real booking history,
+// so the backend runs them as a background job (POST just starts it) -
+// this polls /job-status until it finishes instead of awaiting one request.
+async function pollJob(kind: 'train' | 'backtest', summarize: (results: any[]) => string) {
   busy.value = true
-  actionMessage.value = ''
+  actionMessage.value = `Running ${kind}... this can take a while against real booking history.`
   loadError.value = ''
   try {
-    const res = await axios.post('/api/forecast-beta/train', { roomType: roomType.value || undefined })
-    const trained = res.data.results.filter((r: any) => !r.skipped).length
-    actionMessage.value = `Trained ${trained} of ${res.data.results.length} (room, lead) model(s).`
+    while (true) {
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      const res = await axios.get('/api/forecast-beta/job-status')
+      const job = res.data.job
+      if (job.running) continue
+      if (job.error) {
+        loadError.value = `${kind === 'train' ? 'Training' : 'Backtest'} failed: ${job.error}`
+      } else {
+        actionMessage.value = summarize(job.results || [])
+      }
+      break
+    }
     await loadAll()
   } catch (err: any) {
-    loadError.value = message(err, 'Could not train models.')
+    loadError.value = message(err, `Could not check ${kind} status.`)
   } finally {
     busy.value = false
   }
 }
 
-async function runBacktest() {
-  busy.value = true
-  actionMessage.value = ''
-  loadError.value = ''
+async function runTrain() {
   try {
-    const res = await axios.post('/api/forecast-beta/backtest', { roomType: roomType.value || undefined })
-    actionMessage.value = `Backtested ${res.data.results.length} (room, lead) combination(s).`
-    await loadAll()
+    await axios.post('/api/forecast-beta/train', { roomType: roomType.value || undefined })
   } catch (err: any) {
-    loadError.value = message(err, 'Could not run the backtest.')
-  } finally {
-    busy.value = false
+    loadError.value = message(err, 'Could not start training.')
+    return
   }
+  await pollJob('train', (results) => {
+    const trained = results.filter((r: any) => !r.skipped).length
+    return `Trained ${trained} of ${results.length} (room, lead) model(s).`
+  })
+}
+
+async function runBacktest() {
+  try {
+    await axios.post('/api/forecast-beta/backtest', { roomType: roomType.value || undefined })
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not start the backtest.')
+    return
+  }
+  await pollJob('backtest', (results) => `Backtested ${results.length} (room, lead) combination(s).`)
 }
 
 onMounted(loadAll)

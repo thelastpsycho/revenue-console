@@ -1,7 +1,22 @@
 """Phase 1: builds one training row per (stay date, lead-time bucket)
 snapshot, reusing booking_events' as-of reconstruction (state_as_of /
-on_the_books / comparison_date) so the OTB and pickup figures here match
-what the RMS pace page would have shown at that lead time.
+aggregate / comparison_date) so the OTB and pickup figures here match what
+the RMS pace page would have shown at that lead time.
+
+Performance note (found the hard way against real production data -
+108k reservations): booking_events.on_the_books() is a convenience wrapper
+that calls version_history(ranges) on every single call, which re-filters
+the *entire* cached history from scratch each time (~0.3s against 108k
+reservations) even though the underlying history object itself is cached.
+Calling that 4+ times per (stay date, lead) row, across up to a few hundred
+rows, turned a page load into a multi-minute request that nginx killed at
+its proxy timeout. Fixed the same way booking_events.pace_table() already
+does it: filter the history ONCE per batch (build_history_for_range) to just
+the reservations whose stay overlaps the dates in play, then call
+state_as_of()/aggregate() directly against that already-small history -
+and memoize state_as_of() per as_of value, since many rows in a batch
+share the same as_of (e.g. every future stay date's OTB lookup in
+forecast_for_dates uses "today").
 
 Dependent variable is remaining pickup (final rooms - OTB at that lead),
 not final occupancy directly - more stable, per docs/forecast-beta-plan.md.
@@ -33,42 +48,69 @@ FEATURES = (
 ROOM_TYPE_CODES = {"Deluxe Room": "DLT", "Premiere Room": "PRKG"}
 
 
-def _rooms(day, as_of, room_type=None, group=None):
-    code = ROOM_TYPE_CODES.get(room_type, room_type)
-    return be.on_the_books(day, day, as_of, room_type=code, group=group).get(day, {}).get("rooms", 0)
+def build_history_for_range(start, end):
+    """Pre-filters booking_events' cached history to just the reservations
+    whose stay overlaps [start,end] or its STLY-equivalent range - every
+    as_of lookup against a date in that window (regardless of the as_of
+    value itself) is safe against this one filtered object, since
+    version_history()'s filter is about arrival/departure overlap, not
+    as_of. Call this ONCE per batch, not per row."""
+    ly_start, ly_end = be.comparison_date(start, "weekday"), be.comparison_date(end, "weekday")
+    return be.version_history([(start.isoformat(), end.isoformat()), (ly_start.isoformat(), ly_end.isoformat())])
 
 
-def _final_rooms(stay_date, room_type, today):
-    """Rooms on the books "as observed on the stay date itself" (plus one day,
-    to catch a same-day cancellation/no-show recorded the next morning) -
-    close enough to a true final for this beta without needing
-    rms_forecast's more precise diagonal reconstruction."""
-    final_as_of = min(today, date.fromisoformat(stay_date) + timedelta(days=1)).isoformat()
-    return _rooms(stay_date, final_as_of, room_type)
+class RoomsLookup:
+    """Rooms-on-the-books for a (day, as_of, room_type, group) query against
+    an already-filtered history, memoizing state_as_of() per as_of value -
+    the expensive part when the same as_of recurs across many rows in a batch."""
+
+    def __init__(self, history):
+        self.history = history
+        self._state_cache = {}
+
+    def _state(self, as_of):
+        if as_of not in self._state_cache:
+            self._state_cache[as_of] = be.state_as_of(self.history, as_of)
+        return self._state_cache[as_of]
+
+    def rooms(self, day, as_of, room_type=None, group=None):
+        code = ROOM_TYPE_CODES.get(room_type, room_type)
+        state = self._state(as_of)
+        return be.aggregate(state, day, day, as_of, room_type=code, group=group).get(day, {}).get("rooms", 0)
+
+    def final_rooms(self, stay_date, room_type, today):
+        """Rooms on the books "as observed on the stay date itself" (plus one
+        day, to catch a same-day cancellation/no-show recorded the next
+        morning) - close enough to a true final for this beta without
+        needing rms_forecast's more precise diagonal reconstruction."""
+        final_as_of = min(today, date.fromisoformat(stay_date) + timedelta(days=1)).isoformat()
+        return self.rooms(stay_date, final_as_of, room_type)
 
 
-def build_row(stay_date, lead, room_type, periods, coverage, history, today=None):
+def build_row(stay_date, lead, room_type, periods, coverage, lookup, today=None):
     """One training row, or None if this lead hasn't been reached yet for
-    this stay date (as_of would fall in the future)."""
+    this stay date (as_of would fall in the future). `lookup` must be a
+    RoomsLookup built from a history that covers this stay_date (and its
+    STLY equivalent) - see build_history_for_range."""
     today = today or be._today()
     as_of_date = date.fromisoformat(stay_date) - timedelta(days=lead)
     if as_of_date > today:
         return None
     as_of = as_of_date.isoformat()
 
-    otb = _rooms(stay_date, as_of, room_type)
+    otb = lookup.rooms(stay_date, as_of, room_type)
     trailing_as_of = (as_of_date - timedelta(days=TRAILING_PICKUP_DAYS)).isoformat()
-    pickup_7d = otb - _rooms(stay_date, trailing_as_of, room_type)
-    group_otb = _rooms(stay_date, as_of, room_type, group="group")
+    pickup_7d = otb - lookup.rooms(stay_date, trailing_as_of, room_type)
+    group_otb = lookup.rooms(stay_date, as_of, room_type, group="group")
 
     day = date.fromisoformat(stay_date)
     ly_day = be.comparison_date(day, "weekday")
     ly_as_of_date = ly_day - timedelta(days=lead)
     has_stly = ly_as_of_date <= today
-    stly_otb = _rooms(ly_day.isoformat(), ly_as_of_date.isoformat(), room_type) if has_stly else 0
-    stly_final = _final_rooms(ly_day.isoformat(), room_type, today) if has_stly else 0
+    stly_otb = lookup.rooms(ly_day.isoformat(), ly_as_of_date.isoformat(), room_type) if has_stly else 0
+    stly_final = lookup.final_rooms(ly_day.isoformat(), room_type, today) if has_stly else 0
 
-    final_rooms = _final_rooms(stay_date, room_type, today)
+    final_rooms = lookup.final_rooms(stay_date, room_type, today)
     tier = season_calendar.tier_for_date(day, periods)
     dow, month = day.weekday(), day.month
 
@@ -81,33 +123,35 @@ def build_row(stay_date, lead, room_type, periods, coverage, history, today=None
         "seasonHigh": 1 if tier == "High" else 0, "seasonPeak": 1 if tier == "Peak" else 0,
         "seasonShoulder": 1 if tier == "Shoulder" else 0,
         "finalRooms": final_rooms, "pickup": final_rooms - otb,
-        "quality": be._quality(as_of, coverage, history),
+        "quality": be._quality(as_of, coverage, lookup.history),
     }
 
 
 def build_training_rows(room_type, start_date=None, end_date=None, lead_buckets=LEAD_BUCKETS):
     """Training rows for every stay date in [start_date, end_date] x every
-    lead bucket already reached. Defaults to the booking cache's coverage
-    start (or a year back, if even that isn't known yet) through yesterday -
-    today's stay date has no "final" outcome yet."""
+    lead bucket already reached. Defaults to at most DEFAULT_TRAINING_WINDOW_DAYS
+    back (even when the booking cache's coverage goes back further - training
+    over the full multi-year backfill by default made this run for hours)
+    through yesterday - today's stay date has no "final" outcome yet."""
     today = be._today()
     end = date.fromisoformat(end_date) if end_date else today - timedelta(days=1)
+    window_start = today - timedelta(days=DEFAULT_TRAINING_WINDOW_DAYS)
     if start_date:
         start = date.fromisoformat(start_date)
     else:
         coverage = be.status()["coverageFrom"]
-        start = date.fromisoformat(coverage) if coverage else today - timedelta(days=DEFAULT_TRAINING_WINDOW_DAYS)
+        start = max(date.fromisoformat(coverage), window_start) if coverage else window_start
 
     periods = season_calendar.build_lookup()
     coverage = be.status()["coverageFrom"]
-    history = be.version_history()  # cached in-process; .observed_from used by _quality
+    lookup = RoomsLookup(build_history_for_range(start, end))
 
     rows = []
     day = start
     while day <= end:
         stay_date = day.isoformat()
         for lead in lead_buckets:
-            row = build_row(stay_date, lead, room_type, periods, coverage, history, today)
+            row = build_row(stay_date, lead, room_type, periods, coverage, lookup, today)
             if row is not None:
                 rows.append(row)
         day += timedelta(days=1)
