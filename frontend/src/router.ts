@@ -23,6 +23,7 @@ const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalytic
 
 const SeasonCalendarView = () => import("./views/SeasonCalendarView.vue");
 const AllotmentRulesView = () => import("./views/AllotmentRulesView.vue");
+const BetaForecastView = () => import("./views/BetaForecastView.vue");
 
 const AdministrationView = () => import("./views/AdministrationView.vue");
 const DocumentationView = () => import("./views/DocumentationView.vue");
@@ -282,6 +283,17 @@ const router = createRouter({
         description:
           "Length of stay, company, booking behaviour, pace & pickups and production by guest nationality.",
         permission: "view_rms",
+      },
+    },
+    {
+      path: "/beta/forecast",
+      name: "beta-forecast",
+      component: BetaForecastView,
+      meta: {
+        title: "Forecast & Price Recommendation (Beta)",
+        description:
+          "Shadow-mode demand forecast and BAR recommendation - advisory only, never pushed to the PMS or D-EDGE.",
+        permission: "view_forecast_beta",
       },
     },
   ],

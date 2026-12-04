@@ -46,6 +46,7 @@ def create_app():
     from .routes import users_routes
     from .routes import mcp_keys_routes
     from .routes import oauth_routes
+    from . import forecast_beta
     app.register_blueprint(main.bp)
     app.register_blueprint(database_routes.bp)
     app.register_blueprint(pipeline_routes.bp)
@@ -62,5 +63,9 @@ def create_app():
     app.register_blueprint(users_routes.bp)
     app.register_blueprint(mcp_keys_routes.bp)
     app.register_blueprint(oauth_routes.bp)
+
+    if forecast_beta.ENABLED:
+        from .routes import forecast_beta_routes
+        app.register_blueprint(forecast_beta_routes.bp)
 
     return app

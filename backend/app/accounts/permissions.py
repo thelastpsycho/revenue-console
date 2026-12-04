@@ -58,6 +58,8 @@ PERMISSIONS = [
      "description": "See the Documentation page."},
     {"key": "view_administration", "label": "View administration", "group": "Page access",
      "description": "See the Administration overview page."},
+    {"key": "view_forecast_beta", "label": "View forecast beta", "group": "Page access",
+     "description": "See the Forecast & Price Recommendation beta page (shadow-mode only)."},
 ]
 
 PERMISSION_KEYS = {entry["key"] for entry in PERMISSIONS}

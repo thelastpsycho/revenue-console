@@ -1,0 +1,567 @@
+<template>
+  <div class="mx-auto w-full max-w-7xl space-y-4 p-4 sm:p-6 lg:p-8">
+    <PageHeader
+      title="Forecast & Price Recommendation (Beta)"
+      subtitle="Shadow-mode demand forecast and BAR recommendation. Advisory only - nothing here pushes to the PMS or D-EDGE, and the live yield engine never reads from it."
+    />
+
+    <div class="neu-card space-y-3 p-4 text-xs">
+      <div class="flex flex-wrap items-end gap-3">
+        <div>
+          <label class="mb-1 block font-semibold text-slate-600">Room type</label>
+          <select v-model="roomType" class="neu-input">
+            <option value="">All</option>
+            <option value="Deluxe Room">Deluxe</option>
+            <option value="Premiere Room">Premiere</option>
+          </select>
+        </div>
+        <div>
+          <label class="mb-1 block font-semibold text-slate-600">From</label>
+          <input type="date" v-model="startDate" class="neu-input" />
+        </div>
+        <div>
+          <label class="mb-1 block font-semibold text-slate-600">To</label>
+          <input type="date" v-model="endDate" class="neu-input" />
+        </div>
+        <button type="button" class="btn-primary py-1.5 text-xs" :disabled="busy" @click="loadAll">
+          Refresh
+        </button>
+        <div class="ml-auto flex flex-wrap gap-2">
+          <button type="button" class="rounded-lg px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-100"
+                  :disabled="busy" @click="runParse">
+            Parse BAR history
+          </button>
+          <button type="button" class="rounded-lg px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-100"
+                  :disabled="busy" @click="runTrain">
+            Train models
+          </button>
+          <button type="button" class="rounded-lg px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-100"
+                  :disabled="busy" @click="runBacktest">
+            Run backtest
+          </button>
+        </div>
+      </div>
+      <p v-if="actionMessage" class="font-semibold text-emerald-700">{{ actionMessage }}</p>
+      <p v-if="loadError" class="font-semibold text-rose-700">{{ loadError }}</p>
+    </div>
+
+    <!-- Model health -->
+    <div class="neu-card overflow-hidden">
+      <div class="border-b border-slate-200 p-4">
+        <h2 class="text-sm font-semibold text-app-tertiary">Model health</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-app-primary">
+            <tr>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Lead</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Trained</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Rows</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">MAE model</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">MAE STLY</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">MAE naive</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Beats baselines</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="m in modelRows" :key="`${m.roomType}-${m.leadBucket}`">
+              <td class="px-4 py-2 font-semibold">{{ m.roomType }}</td>
+              <td class="px-4 py-2">{{ m.leadBucket }}d</td>
+              <td class="whitespace-nowrap px-4 py-2 text-slate-500">{{ formatDateTime(m.trainedAt) }}</td>
+              <td class="px-4 py-2">{{ m.trainingRows }} <span class="text-slate-400">({{ m.trainingEstimatedRows }} est.)</span></td>
+              <td class="px-4 py-2">{{ formatNumber(m.backtest?.mae_model) }}</td>
+              <td class="px-4 py-2">{{ formatNumber(m.backtest?.mae_stly) }}</td>
+              <td class="px-4 py-2">{{ formatNumber(m.backtest?.mae_naive) }}</td>
+              <td class="px-4 py-2">
+                <span v-if="!m.backtest" class="text-slate-400">No backtest yet</span>
+                <span v-else :class="m.backtest.beats_stly && m.backtest.beats_naive ? 'text-emerald-700' : 'text-rose-700'" class="font-semibold">
+                  {{ m.backtest.beats_stly && m.backtest.beats_naive ? 'Yes' : 'Not yet' }}
+                </span>
+              </td>
+            </tr>
+            <tr v-if="!modelRows.length">
+              <td colspan="8" class="px-4 py-3 text-slate-500">No models trained yet. Press "Train models" above.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="border-t border-slate-200 p-4 text-slate-500">
+        BAR history parser: {{ health.parser.runsParsed }} run(s) parsed, {{ health.parser.totalUnparsedLines }} unparsed line(s).
+      </p>
+    </div>
+
+    <!-- Alerts -->
+    <div class="neu-card overflow-hidden" v-if="alerts.length">
+      <div class="border-b border-slate-200 p-4">
+        <h2 class="text-sm font-semibold text-app-tertiary">
+          Alerts <span class="ml-1 font-normal text-slate-500">{{ alerts.length }}</span>
+        </h2>
+      </div>
+      <ul class="divide-y divide-slate-100 text-xs">
+        <li v-for="a in alerts" :key="`${a.roomType}-${a.stayDate}`" class="flex items-start gap-3 px-4 py-2.5">
+          <span :class="['mt-0.5 rounded-full px-2 py-0.5 font-semibold', a.signal === 'running_hot' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700']">
+            {{ a.signal === 'running_hot' ? 'Running hot' : 'Running cold' }}
+          </span>
+          <div>
+            <p class="font-semibold">{{ a.stayDate }} - {{ a.roomType }}</p>
+            <p class="text-slate-500">{{ a.message }}</p>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Shadow BAR -->
+    <div class="neu-card overflow-hidden">
+      <div class="border-b border-slate-200 p-4">
+        <h2 class="text-sm font-semibold text-app-tertiary">
+          Shadow BAR <span class="ml-1 font-normal text-slate-500">{{ shadowBar.length }}</span>
+        </h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-app-primary">
+            <tr>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Date</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Season</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Live BAR</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Shadow BAR</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Reason</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="row in shadowBar" :key="`${row.roomType}-${row.stayDate}`">
+              <td class="whitespace-nowrap px-4 py-2">{{ row.stayDate }}</td>
+              <td class="px-4 py-2 font-semibold">{{ row.roomType }}</td>
+              <td class="px-4 py-2">{{ row.season }}</td>
+              <td class="px-4 py-2">{{ row.liveBar }}</td>
+              <td class="px-4 py-2">
+                <span :class="['rounded-full px-2 py-0.5 font-semibold', row.diffRanks !== 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600']">
+                  {{ row.shadowBar }}
+                </span>
+              </td>
+              <td class="px-4 py-2 text-slate-500">{{ row.reason }}</td>
+            </tr>
+            <tr v-if="!shadowBar.length">
+              <td colspan="6" class="px-4 py-3 text-slate-500">
+                No comparisons yet - needs both a trained model and a live pipeline run for these dates.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Forecast -->
+    <div class="neu-card overflow-hidden">
+      <div class="border-b border-slate-200 p-4">
+        <h2 class="text-sm font-semibold text-app-tertiary">
+          Forecast <span class="ml-1 font-normal text-slate-500">{{ forecast.length }}</span>
+        </h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-app-primary">
+            <tr>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Date</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Lead</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">OTB</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">STLY OTB</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Forecast final</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Forecast occ.</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="row in forecast" :key="`${row.roomType}-${row.stayDate}`">
+              <td class="whitespace-nowrap px-4 py-2">{{ row.stayDate }}</td>
+              <td class="px-4 py-2 font-semibold">{{ row.roomType }}</td>
+              <td class="px-4 py-2">{{ row.leadDays }}d</td>
+              <td class="px-4 py-2">{{ row.otb }}</td>
+              <td class="px-4 py-2">{{ row.stlyOtb ?? '—' }}</td>
+              <td class="px-4 py-2">
+                <span v-if="row.modelAvailable">{{ formatNumber(row.predictedFinalRooms) }}</span>
+                <span v-else class="text-slate-400">No model</span>
+              </td>
+              <td class="px-4 py-2">{{ row.predictedOccupancyPct != null ? formatNumber(row.predictedOccupancyPct) + '%' : '—' }}</td>
+            </tr>
+            <tr v-if="!forecast.length">
+              <td colspan="7" class="px-4 py-3 text-slate-500">No forecast rows for this range.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Rate card -->
+    <div class="neu-card space-y-3 p-4 text-xs">
+      <h2 class="text-sm font-semibold text-app-tertiary">
+        Rate card
+        <span class="ml-1 font-normal text-slate-500">manual BAR level → price, for the comp-set gap and price-sensitivity sections below</span>
+      </h2>
+      <form class="flex flex-wrap items-end gap-2" @submit.prevent="saveRateCardEntry">
+        <select v-model="rateCardForm.roomType" class="neu-input" required>
+          <option value="" disabled>Room type</option>
+          <option value="Deluxe Room">Deluxe</option>
+          <option value="Premiere Room">Premiere</option>
+        </select>
+        <select v-model="rateCardForm.barLevel" class="neu-input" required>
+          <option value="" disabled>BAR level</option>
+          <option v-for="level in BAR_LEVELS" :key="level" :value="level">{{ level }}</option>
+        </select>
+        <input v-model.number="rateCardForm.rate" type="number" min="0" step="1000" placeholder="Rate (IDR)" class="neu-input" required />
+        <button type="submit" class="btn-primary py-1.5 text-xs" :disabled="busy">Save</button>
+      </form>
+      <table class="min-w-full divide-y divide-slate-200">
+        <thead>
+          <tr>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">BAR level</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Rate</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <tr v-for="entry in rateCard" :key="`${entry.room_type}-${entry.bar_level}`">
+            <td class="py-1.5 font-semibold">{{ entry.room_type }}</td>
+            <td class="py-1.5">{{ entry.bar_level }}</td>
+            <td class="py-1.5">{{ entry.rate.toLocaleString() }} {{ entry.currency }}</td>
+          </tr>
+          <tr v-if="!rateCard.length"><td colspan="3" class="py-2 text-slate-500">No rate card entries yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Comp-set rates (Phase 2) -->
+    <div class="neu-card overflow-hidden">
+      <div class="flex items-center justify-between border-b border-slate-200 p-4">
+        <h2 class="text-sm font-semibold text-app-tertiary">
+          Comp-set rates <span class="ml-1 font-normal text-slate-500">{{ compRates.length }}</span>
+        </h2>
+        <button type="button" class="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                :disabled="busy" @click="runCompRatesIngest">
+          Ingest now
+        </button>
+      </div>
+      <p class="px-4 pt-3 text-xs text-slate-500">
+        Column mapping is a placeholder until a real Lighthouse export is seen - see comp_rates.py. Rates come from
+        a daily Excel report filtered into an IMAP folder; press "Ingest now" to check for new reports.
+      </p>
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-app-primary">
+            <tr>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Stay date</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Shop date</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Hotel</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Rate</th>
+              <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Meal / LOS / Channel</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="row in compRates" :key="`${row.shop_date}-${row.stay_date}-${row.hotel}-${row.channel}`">
+              <td class="whitespace-nowrap px-4 py-2">{{ row.stay_date }}</td>
+              <td class="whitespace-nowrap px-4 py-2 text-slate-500">{{ row.shop_date }}</td>
+              <td class="px-4 py-2 font-semibold">{{ row.hotel }}</td>
+              <td class="px-4 py-2">{{ row.rate.toLocaleString() }} {{ row.currency }}</td>
+              <td class="px-4 py-2 text-slate-500">{{ row.meal_basis }} / LOS {{ row.los }} / {{ row.channel }}</td>
+            </tr>
+            <tr v-if="!compRates.length">
+              <td colspan="5" class="px-4 py-3 text-slate-500">No comp-set rates ingested yet for this range.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Price sensitivity (Phase 3) -->
+    <div class="neu-card space-y-3 overflow-hidden p-4 text-xs">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-app-tertiary">Price sensitivity</h2>
+        <button type="button" class="rounded-lg px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-100"
+                :disabled="busy" @click="runPriceSensitivity">
+          Run sensitivity
+        </button>
+      </div>
+      <table class="min-w-full divide-y divide-slate-200">
+        <thead>
+          <tr>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Days covered</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Rooms / BAR rank</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Rooms / 10% comp gap</th>
+            <th class="py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <tr v-for="s in sensitivitySummary" :key="s.roomType">
+            <td class="py-1.5 font-semibold">{{ s.roomType }}</td>
+            <td class="py-1.5">{{ s.daysCovered }} / {{ s.minDaysRequired }}</td>
+            <td class="py-1.5">{{ formatNumber(s.roomsPerBarRank) }}</td>
+            <td class="py-1.5">{{ formatNumber(s.roomsPer10PctGap) }}</td>
+            <td class="py-1.5">
+              <span v-if="s.sufficientData" class="font-semibold text-emerald-700">Ready</span>
+              <span v-else class="text-slate-400">Needs more history</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="flex flex-wrap items-end gap-2 border-t border-slate-200 pt-3">
+        <select v-model="recommendForm.roomType" class="neu-input">
+          <option value="Deluxe Room">Deluxe</option>
+          <option value="Premiere Room">Premiere</option>
+        </select>
+        <input v-model="recommendForm.stayDate" type="date" class="neu-input" />
+        <button type="button" class="btn-primary py-1.5 text-xs" :disabled="busy" @click="runRecommendedBar">
+          Recommend BAR
+        </button>
+        <span v-if="recommendation">
+          <template v-if="recommendation.available">
+            <span class="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-700">{{ recommendation.recommendedBar }}</span>
+            expects {{ formatNumber(recommendation.expectedRooms) }} rooms,
+            {{ recommendation.expectedRevenue != null ? Math.round(recommendation.expectedRevenue).toLocaleString() : '—' }} IDR revenue
+          </template>
+          <template v-else>
+            <span class="font-semibold text-rose-700">Not available:</span> {{ recommendation.reason }}
+          </template>
+        </span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, onMounted } from 'vue'
+import axios from '../plugins/axios'
+import PageHeader from '../components/PageHeader.vue'
+
+function localIsoDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const roomType = ref('')
+const startDate = ref(localIsoDate(new Date()))
+const endDate = ref(localIsoDate(new Date(Date.now() + 90 * 86400000)))
+
+const busy = ref(false)
+const loadError = ref('')
+const actionMessage = ref('')
+
+interface ForecastRow {
+  stayDate: string; roomType: string; leadDays: number; otb: number; pickup7d: number
+  stlyOtb: number | null; predictedFinalRooms: number | null; predictedOccupancyPct: number | null
+  modelAvailable: boolean
+}
+interface ShadowBarRow {
+  stayDate: string; roomType: string; season: string; liveBar: string; shadowBar: string
+  diffRanks: number; reason: string; scarcityBand: string; liveBarRecorded: string
+}
+interface AlertRow extends ForecastRow { signal: 'running_hot' | 'running_cold'; message: string }
+interface ModelRow {
+  roomType: string; leadBucket: number; trainedAt: string; trainingRows: number; trainingEstimatedRows: number
+}
+interface BacktestRow {
+  room_type: string; lead_bucket: number; mae_model: number; mae_stly: number; mae_naive: number
+  beats_stly: number; beats_naive: number
+}
+
+interface RateCardEntry { room_type: string; bar_level: string; rate: number; currency: string; updated_at: string }
+interface CompRateRow {
+  shop_date: string; stay_date: string; hotel: string; rate: number; currency: string
+  meal_basis: string; los: number; channel: string
+}
+interface SensitivitySummaryRow {
+  roomType: string; daysCovered: number; minDaysRequired: number; sufficientData: boolean
+  roomsPerBarRank: number | null; roomsPer10PctGap: number | null
+}
+interface Recommendation {
+  available: boolean; reason?: string; recommendedBar?: string; expectedRooms?: number; expectedRevenue?: number
+}
+
+const BAR_LEVELS = ['BAR2', 'BAR3', 'BAR4', 'BAR5', 'BAR6', 'BAR7']
+const MIN_SEASON_DAYS = 270 // mirrors price_sensitivity.MIN_SEASON_DAYS, for the summary table only
+
+const forecast = ref<ForecastRow[]>([])
+const shadowBar = ref<ShadowBarRow[]>([])
+const alerts = ref<AlertRow[]>([])
+const health = reactive<{ models: ModelRow[]; backtests: BacktestRow[]; parser: { runsParsed: number; totalUnparsedLines: number; recentErrors: any[] } }>({
+  models: [], backtests: [], parser: { runsParsed: 0, totalUnparsedLines: 0, recentErrors: [] },
+})
+
+const rateCard = ref<RateCardEntry[]>([])
+const rateCardForm = reactive({ roomType: '', barLevel: '', rate: null as number | null })
+const compRates = ref<CompRateRow[]>([])
+const sensitivitySummary = ref<SensitivitySummaryRow[]>([])
+const recommendForm = reactive({ roomType: 'Deluxe Room', stayDate: localIsoDate(new Date()) })
+const recommendation = ref<Recommendation | null>(null)
+
+// Models joined with their latest backtest, for one combined health table.
+const modelRows = computed(() =>
+  health.models.map((m) => ({
+    ...m,
+    backtest: health.backtests.find((b) => b.room_type === m.roomType && b.lead_bucket === m.leadBucket) || null,
+  })),
+)
+
+function formatNumber(value: number | null | undefined) {
+  return value == null ? '—' : Number(value).toFixed(1)
+}
+function formatDateTime(value: string) {
+  return value ? new Date(value).toLocaleString() : '—'
+}
+
+const message = (err: any, fallback: string) => err?.response?.data?.message || fallback
+
+function mergeSensitivity(results: any[], sufficiency: any[]): SensitivitySummaryRow[] {
+  const byRoom = new Map(results.map((r: any) => [r.room_type, r]))
+  return sufficiency.map((s: any) => {
+    const latest = byRoom.get(s.roomType ?? s.room_type)
+    return {
+      roomType: s.roomType ?? s.room_type, daysCovered: s.daysCovered, minDaysRequired: MIN_SEASON_DAYS,
+      sufficientData: !!latest?.sufficient_data,
+      roomsPerBarRank: latest?.rooms_per_bar_rank ?? null, roomsPer10PctGap: latest?.rooms_per_10pct_gap ?? null,
+    }
+  })
+}
+
+async function loadAll() {
+  busy.value = true
+  loadError.value = ''
+  const params = { start: startDate.value, end: endDate.value, roomType: roomType.value || undefined }
+  try {
+    const [f, s, a, h, rc, cr, ps] = await Promise.all([
+      axios.get('/api/forecast-beta/forecast', { params }),
+      axios.get('/api/forecast-beta/shadow-bar', { params }),
+      axios.get('/api/forecast-beta/alerts', { params }),
+      axios.get('/api/forecast-beta/model-health', { params: { roomType: roomType.value || undefined } }),
+      axios.get('/api/forecast-beta/rate-card'),
+      axios.get('/api/forecast-beta/comp-rates', { params: { start: startDate.value, end: endDate.value } }),
+      axios.get('/api/forecast-beta/price-sensitivity', { params: { roomType: roomType.value || undefined } }),
+    ])
+    forecast.value = f.data.forecast
+    shadowBar.value = s.data.comparisons
+    alerts.value = a.data.alerts
+    health.models = h.data.models
+    health.backtests = h.data.backtests
+    health.parser = h.data.parser
+    rateCard.value = rc.data.rateCard
+    compRates.value = cr.data.rates
+    sensitivitySummary.value = mergeSensitivity(ps.data.results, ps.data.dataSufficiency)
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not load the forecast beta data.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveRateCardEntry() {
+  if (!rateCardForm.roomType || !rateCardForm.barLevel || rateCardForm.rate == null) return
+  busy.value = true
+  loadError.value = ''
+  try {
+    const res = await axios.put('/api/forecast-beta/rate-card', {
+      roomType: rateCardForm.roomType, barLevel: rateCardForm.barLevel, rate: rateCardForm.rate,
+    })
+    rateCard.value = res.data.rateCard
+    rateCardForm.rate = null
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not save the rate card entry.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runCompRatesIngest() {
+  busy.value = true
+  actionMessage.value = ''
+  loadError.value = ''
+  try {
+    const res = await axios.post('/api/forecast-beta/comp-rates/ingest')
+    actionMessage.value = `Ingested ${res.data.rows} row(s) from ${res.data.messages} message(s).`
+    await loadAll()
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not ingest comp-set rates (is IMAP configured?).')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runPriceSensitivity() {
+  busy.value = true
+  actionMessage.value = ''
+  loadError.value = ''
+  try {
+    const res = await axios.post('/api/forecast-beta/price-sensitivity/run', { roomType: roomType.value || undefined })
+    const ready = res.data.results.filter((r: any) => r.sufficientData).length
+    actionMessage.value = `Sensitivity ready for ${ready} of ${res.data.results.length} room type(s).`
+    await loadAll()
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not run the price-sensitivity regression.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runRecommendedBar() {
+  busy.value = true
+  loadError.value = ''
+  try {
+    const res = await axios.get('/api/forecast-beta/price-sensitivity/recommended-bar', {
+      params: { roomType: recommendForm.roomType, stayDate: recommendForm.stayDate },
+    })
+    recommendation.value = res.data
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not get a BAR recommendation.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runParse() {
+  busy.value = true
+  actionMessage.value = ''
+  loadError.value = ''
+  try {
+    const res = await axios.post('/api/forecast-beta/parse-bar-history')
+    actionMessage.value = `Parsed ${res.data.results.length} pipeline run(s) into BAR history.`
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not parse BAR history.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runTrain() {
+  busy.value = true
+  actionMessage.value = ''
+  loadError.value = ''
+  try {
+    const res = await axios.post('/api/forecast-beta/train', { roomType: roomType.value || undefined })
+    const trained = res.data.results.filter((r: any) => !r.skipped).length
+    actionMessage.value = `Trained ${trained} of ${res.data.results.length} (room, lead) model(s).`
+    await loadAll()
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not train models.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runBacktest() {
+  busy.value = true
+  actionMessage.value = ''
+  loadError.value = ''
+  try {
+    const res = await axios.post('/api/forecast-beta/backtest', { roomType: roomType.value || undefined })
+    actionMessage.value = `Backtested ${res.data.results.length} (room, lead) combination(s).`
+    await loadAll()
+  } catch (err: any) {
+    loadError.value = message(err, 'Could not run the backtest.')
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(loadAll)
+</script>

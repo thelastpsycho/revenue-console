@@ -58,14 +58,18 @@
               :aria-label="
                 item.href === SCHEDULE_PAGE && scheduleBadge
                   ? `${item.name} — ${scheduleBadge.title}`
-                  : item.name
+                  : item.badge === 'beta'
+                    ? `${item.name} (Beta)`
+                    : item.name
               "
               :title="
                 item.href === SCHEDULE_PAGE && scheduleBadge
                   ? `${item.name} — ${scheduleBadge.title}`
-                  : item.shortcut
-                    ? `${item.name} (${item.shortcut})`
-                    : item.name
+                  : item.badge === 'beta'
+                    ? `${item.name} (Beta)`
+                    : item.shortcut
+                      ? `${item.name} (${item.shortcut})`
+                      : item.name
               "
               @click="$emit('close')"
               :class="[
@@ -75,26 +79,34 @@
                 'group flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-700',
               ]"
             >
-              <component
-                :is="item.icon"
-                :class="[
-                  item.href === SCHEDULE_PAGE && scheduleBadge
-                    ? SCHEDULE_ICON_CLASSES[scheduleBadge.tone]
-                    : isActive(item.href)
-                      ? 'text-slate-900'
-                      : 'text-slate-400 group-hover:text-slate-600',
-                  'h-5 w-5 flex-shrink-0 transition-colors',
-                ]"
-                :aria-label="
-                  item.href === SCHEDULE_PAGE && scheduleBadge
-                    ? scheduleBadge.title
-                    : undefined
-                "
-              />
+              <span class="relative inline-flex flex-shrink-0">
+                <component
+                  :is="item.icon"
+                  :class="[
+                    item.href === SCHEDULE_PAGE && scheduleBadge
+                      ? SCHEDULE_ICON_CLASSES[scheduleBadge.tone]
+                      : isActive(item.href)
+                        ? 'text-slate-900'
+                        : 'text-slate-400 group-hover:text-slate-600',
+                    'h-5 w-5 transition-colors',
+                  ]"
+                  :aria-label="
+                    item.href === SCHEDULE_PAGE && scheduleBadge
+                      ? scheduleBadge.title
+                      : undefined
+                  "
+                />
+                <span
+                  v-if="item.badge === 'beta'"
+                  class="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-violet-500 ring-1 ring-white"
+                  aria-hidden="true"
+                />
+              </span>
               <span
                 class="whitespace-nowrap lg:hidden lg:group-hover/sidebar:inline lg:group-focus-within/sidebar:inline"
-                >{{ item.name }}</span
-              >
+                >{{ item.name }}
+                <span v-if="item.badge === 'beta'" class="ml-1 rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">Beta</span>
+              </span>
             </router-link>
             <button
               v-if="item.children"
@@ -194,6 +206,7 @@ import {
   UsersIcon,
   KeyIcon,
   ArrowRightOnRectangleIcon,
+  SparklesIcon,
 } from "@heroicons/vue/24/outline";
 
 defineProps<{ open: boolean }>();
@@ -226,6 +239,9 @@ interface NavItem {
   // Permission key required to see this item; omitted = any logged-in user.
   permission?: string;
   children?: { name: string; href: string; permission?: string }[];
+  // Small persistent dot on the icon (visible even in the collapsed icon
+  // rail, unlike the area name) - currently just "beta".
+  badge?: "beta";
 }
 interface NavArea {
   name: string;
@@ -323,6 +339,12 @@ const navigationAreas: NavArea[] = [
           { name: "Legacy pipeline", href: "/pipeline", permission: "run_pipeline" },
         ],
       },
+    ],
+  },
+  {
+    name: "Beta",
+    items: [
+      { name: "Forecast & pricing", href: "/beta/forecast", icon: SparklesIcon, permission: "view_forecast_beta", badge: "beta" },
     ],
   },
   {
