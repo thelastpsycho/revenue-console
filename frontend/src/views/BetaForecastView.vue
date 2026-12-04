@@ -3,7 +3,13 @@
     <PageHeader
       title="Forecast & Price Recommendation (Beta)"
       subtitle="Shadow-mode demand forecast and BAR recommendation. Advisory only - nothing here pushes to the PMS or D-EDGE, and the live yield engine never reads from it."
-    />
+    >
+      <template #actions>
+        <button type="button" class="btn-flat" @click="howItWorksOpen = true">
+          <QuestionMarkCircleIcon class="h-4 w-4" /> How it works
+        </button>
+      </template>
+    </PageHeader>
 
     <div class="neu-card space-y-3 p-4 text-xs">
       <div class="flex flex-wrap items-end gap-3">
@@ -244,8 +250,10 @@
         </button>
       </div>
       <p class="px-4 pt-3 text-xs text-slate-500">
-        Column mapping is a placeholder until a real Lighthouse export is seen - see comp_rates.py. Rates come from
-        a daily Excel report filtered into an IMAP folder; press "Ingest now" to check for new reports.
+        Rates come from a daily Lighthouse rate-shopping report, read over IMAP from a mailbox folder; press
+        "Ingest now" to check for a new one now rather than waiting for the next scheduled check. This report shops
+        the lowest rate at any meal basis, not one locked to match our BAR, so treat the gap vs. our rate card as
+        directional rather than exact.
       </p>
       <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-slate-200 text-xs">
@@ -329,16 +337,130 @@
       </div>
     </div>
   </div>
+
+  <!-- How it works -->
+  <Teleport to="body">
+    <transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0"
+               leave-active-class="transition duration-100 ease-in" leave-to-class="opacity-0">
+      <div v-if="howItWorksOpen" class="fixed inset-0 z-50 bg-slate-900/30" @mousedown.self="howItWorksOpen = false" />
+    </transition>
+    <transition enter-active-class="transition duration-200 ease-out" enter-from-class="translate-x-full"
+               leave-active-class="transition duration-150 ease-in" leave-to-class="translate-x-full">
+      <aside v-if="howItWorksOpen" class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-xl"
+             role="dialog" aria-modal="true" aria-labelledby="how-it-works-title" @keydown.esc="howItWorksOpen = false">
+        <div class="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <h2 id="how-it-works-title" class="text-sm font-semibold text-slate-900">How this page works</h2>
+          <button type="button" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label="Close" @click="howItWorksOpen = false">
+            <XMarkIcon class="h-5 w-5" />
+          </button>
+        </div>
+        <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4 text-xs">
+          <p class="text-slate-600">
+            A shadow-mode demand forecast and BAR recommendation. Advisory only - nothing here ever pushes to the PMS
+            or D-EDGE, and the live yield engine never reads from it. See
+            <router-link to="/documentation#forecast-beta" class="font-semibold text-slate-900 underline" @click="howItWorksOpen = false">
+              Documentation
+            </router-link> for the full write-up.
+          </p>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Forecast</h3>
+            <p class="text-slate-600">
+              For each future date, OTB is what's on the books today; Forecast final is a small regression model's
+              prediction of the eventual outcome, built from OTB, trailing pickup, same-time-last-year pace, season
+              and day of week. "No model" means that lead bucket hasn't been trained yet - press Train models below.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Shadow BAR</h3>
+            <p class="text-slate-600">
+              Live BAR is whatever the last pipeline run actually decided. Shadow BAR is what the same matrix would
+              choose if it priced on the <em>forecast</em> instead of today's OTB - a read-only, parity-tested copy
+              of the live yield engine's logic, never the engine itself. A highlighted Shadow BAR means the two
+              disagree; the Reason column explains why (which demand band each occupancy falls into).
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Alerts</h3>
+            <p class="text-slate-600">
+              A quick-look heuristic, not a statistically tuned anomaly detector: <strong>Running hot</strong> means
+              the last 7 days already picked up more than half of the pickup the model still expects before the stay
+              date; <strong>Running cold</strong> means no pickup at all in the last 7 days with the model still
+              expecting a meaningful amount and less than 30 days left.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Model health</h3>
+            <p class="text-slate-600">
+              <strong>MAE</strong> (Mean Absolute Error) is the average miss, in room-nights, from a walk-forward
+              backtest: train on earlier months, predict a later one never trained on, repeat. <strong>MAE
+              model</strong> is this forecast's error; <strong>MAE STLY</strong>/<strong>MAE naive</strong> are two
+              baselines (same-time-last-year pace, and OTB + average historical pickup). "Beats baselines" only
+              turns green once the model's MAE is lower than both - that's the bar before a forecast counts as a
+              real recommendation rather than a curiosity.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Rate card</h3>
+            <p class="text-slate-600">
+              Nothing else in this console stores an actual price per BAR level - D-EDGE holds that externally. This
+              is a manually-entered BAR level → IDR rate mapping, used only to compute the comp-set gap and the
+              price-sensitivity revenue estimate below. Edit it here when a rate changes.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Comp-set rates</h3>
+            <p class="text-slate-600">
+              A daily rate-shopping report, read over IMAP from a mailbox folder ("Ingest now" checks for a new one
+              now rather than waiting for the next scheduled check). One caveat worth knowing: this report shops the
+              lowest rate at <em>any</em> meal basis, not one locked to match our BAR, so treat the gap as
+              directional rather than exact.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Price sensitivity</h3>
+            <p class="text-slate-600">
+              Once enough BAR history and comp-set rates exist ("Days covered" reaching the minimum), a second
+              regression estimates rooms gained or lost per BAR rank and per 10% comp-set gap, controlling for normal
+              demand swings so it isn't just learning "busy dates get priced higher". "Recommend BAR" then picks the
+              rate-card level expected to maximize revenue for one date, never going below that date's season BAR2
+              floor.
+            </p>
+          </section>
+
+          <section>
+            <h3 class="mb-1 font-semibold text-slate-900">The three buttons</h3>
+            <p class="text-slate-600">
+              <strong>Parse BAR history</strong> reads the Fast Pipeline's own run logs for BAR decisions (cheap, do
+              this first). <strong>Train models</strong> and <strong>Run backtest</strong> can take a while against a
+              real booking history, so they run in the background - the button stays busy until the job finishes,
+              then the page refreshes itself.
+            </p>
+          </section>
+        </div>
+      </aside>
+    </transition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
+import { QuestionMarkCircleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import axios from '../plugins/axios'
 import PageHeader from '../components/PageHeader.vue'
 
 function localIsoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+const howItWorksOpen = ref(false)
 
 const roomType = ref('')
 const startDate = ref(localIsoDate(new Date()))

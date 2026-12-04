@@ -366,6 +366,68 @@
       </p>
     </section>
 
+    <!-- Forecast & Pricing (Beta) -->
+    <section
+      id="forecast-beta"
+      :ref="(el) => setSectionRef('forecast-beta', el)"
+      v-show="sectionVisible('forecast-beta')"
+      class="neu-card space-y-4 p-5"
+    >
+      <h2 class="font-semibold">Forecast &amp; Pricing <span class="pill pill-warn">Beta</span></h2>
+      <p class="text-sm text-slate-700">
+        A shadow-mode demand forecast and BAR recommendation, built as its own
+        package and database (<code>app/forecast_beta/</code>,
+        <code>forecast_beta.db</code>) that only <em>reads</em> the live
+        databases. It is strictly advisory: nothing here ever pushes to the
+        PMS or D-EDGE, and the live yield engine never reads from it — a
+        guard test pins the yield engine's output as byte-identical with the
+        beta on or off. Gated by the <code>view_forecast_beta</code>
+        permission and a <code>FORECAST_BETA_ENABLED</code> kill switch that
+        drops the page's blueprint entirely when off. On the page itself, the
+        <strong>How it works</strong> button opens a panel explaining each
+        section in place.
+      </p>
+      <p class="text-sm text-slate-700">Four phases, in build order:</p>
+      <ul class="list-disc space-y-1 pl-5 text-sm text-slate-700">
+        <li>
+          <strong>BAR history</strong> — parses the Fast Pipeline's own run
+          logs into a per-date, per-room-type record of what BAR was decided
+          and whether it was actually pushed, since the live pipeline only
+          ever keeps the latest value.
+        </li>
+        <li>
+          <strong>Demand forecast</strong> — one small ridge-regression model
+          per lead-time bucket (0 to 180 days out), predicting remaining
+          pickup from OTB, trailing pickup, STLY pace, season and day-of-week.
+          A walk-forward backtest must beat both a same-time-last-year and a
+          naive baseline (see <strong>MAE</strong> in Model health) before a
+          bucket's forecast is trusted.
+        </li>
+        <li>
+          <strong>Shadow BAR</strong> — a read-only, parity-tested copy of the
+          live yield matrix, fed the forecast instead of live OTB occupancy,
+          so you can see what BAR it would choose without it actually
+          changing anything.
+        </li>
+        <li>
+          <strong>Comp-set rates &amp; price sensitivity</strong> — a daily
+          rate-shopping Excel report, read over IMAP and matched against a
+          manually-entered BAR-level rate card (nothing else in this console
+          stores an actual price per BAR level). Once enough history exists,
+          a second regression estimates rooms gained/lost per BAR rank and
+          recommends the rate-card level that maximizes expected revenue.
+        </li>
+      </ul>
+      <p class="text-sm text-slate-700">
+        Two known gaps, both visible on the page rather than hidden: the
+        comp-set report shops the lowest rate at <em>any</em> meal basis, not
+        a locked one, so its gap vs. our BAR is directional, not exact; and
+        Train/Backtest run as a background job (poll
+        <code>/api/forecast-beta/job-status</code>) because a real multi-month
+        training window is too slow for a single request.
+      </p>
+    </section>
+
     <!-- Settings -->
     <section
       id="settings"
@@ -620,6 +682,15 @@
               <td>Stop Sale routes</td>
               <td>Recipients, rule/email settings and send history</td>
             </tr>
+            <tr>
+              <td class="whitespace-nowrap">forecast_beta.db</td>
+              <td>app/forecast_beta/</td>
+              <td>
+                BAR history, trained demand models, backtest results,
+                comp-set rates and the manual rate card — read-only towards
+                every other database
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -642,6 +713,7 @@ const sections = [
   { id: "pipeline", label: "Pipeline & databases" },
   { id: "automation", label: "Automation" },
   { id: "rms", label: "RMS" },
+  { id: "forecast-beta", label: "Forecast & Pricing (Beta)" },
   { id: "settings", label: "Settings" },
   { id: "stop-sale", label: "Stop sale" },
   { id: "bar-pricing", label: "BAR & yield tools" },
