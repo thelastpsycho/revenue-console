@@ -229,6 +229,12 @@ def build_server(client: ConsoleClient) -> MCPServer:
         budgetRooms/budgetRevenue, and quality flags. Also returns booking-sync status,
         the operator's day notes and BAR context for the range.
 
+        For occupancy %, use pmsOccupancy/pmsRoomsSold/pmsRoomCount (the PMS's own
+        ReportForecastOccupancy figures, attached whole-hotel only - null under any
+        filter below) - do NOT compute occupancy as rooms/capacity: "rooms" counts
+        every confirmed reservation, which the PMS doesn't count as sold until a room
+        is actually assigned to it, so that ratio reads a few points above the truth.
+
         comparison: "weekday" = same weekday 364 days earlier, "calendar" = same date,
         "custom" = range starting at comparison_start. as_of pins the pickup window's
         later end to a past date (e.g. pickup during last week). Filters: room_type

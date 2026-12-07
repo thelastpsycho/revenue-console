@@ -804,6 +804,15 @@ def pace_table(start, end, room_type=None, market_id=None, today=None, pickup_da
     # being compared.
     budget = ({} if room_type or channels or company_ids or nationality_ids or group
               else rms_budget.daily_totals(start, end, market_id=market_id, basis="gross"))
+    # The PMS's own ReportForecastOccupancy is whole-hotel only - no room-type,
+    # market, channel, company, nationality or group dimension - so it's only
+    # attached unfiltered. It's the authoritative occupancy source (see
+    # revenue_briefing.py): "rooms" above counts every confirmed reservation,
+    # which the PMS doesn't count as sold until a room is actually assigned to
+    # it, so rooms/capacity reads a few points above the PMS's own figure.
+    from . import rms_forecast
+    pms_hotel = ({} if room_type or market_id or channels or company_ids or nationality_ids or group
+                 else {r["date"]: r for r in rms_forecast.cached_forecast(s, (e - s).days + 1, sections=("hotel",))["hotel"]})
     settings = get_settings()
     rules, fx_rate = settings["revenueRules"], settings["usdIdrRate"]
     with _db_lock, _db() as conn:
@@ -853,10 +862,15 @@ def pace_table(start, end, room_type=None, market_id=None, today=None, pickup_da
         pickup_quality = _quality(prior_day, coverage, history)
         breakdown = breakdown_series[day]
         day_budget = budget.get(day)
+        pms_row = pms_hotel.get(day)
+        pms_sold = pms_row["roomsSold"] if pms_row else None
+        pms_count = pms_row["roomCount"] if pms_row else None
         out.append({
             "date": day, "lyDate": ly, **cur,
             "budgetRooms": day_budget["rooms"] if day_budget else None,
             "budgetRevenue": day_budget["revenue"] if day_budget else None,
+            "pmsRoomsSold": pms_sold, "pmsRoomCount": pms_count,
+            "pmsOccupancy": pms_sold / pms_count * 100 if pms_sold is not None and pms_count else None,
             "pickupRooms": cur["rooms"] - prev["rooms"] if pickup_quality != "unavailable" else None,
             "pickupRevenue": cur["revenue"] - prev["revenue"] if pickup_quality != "unavailable" else None,
             "pickupNetRevenue": cur["netRevenue"] - prev["netRevenue"] if pickup_quality != "unavailable" else None,
