@@ -202,6 +202,7 @@ import {
   BookOpenIcon,
   CalendarDaysIcon,
   AdjustmentsHorizontalIcon,
+  TagIcon,
   GlobeAltIcon,
   UsersIcon,
   KeyIcon,
@@ -268,6 +269,7 @@ const navigationAreas: NavArea[] = [
       { name: "Run history", href: "/fast-pipeline-history", icon: ClockIcon, permission: "run_pipeline" },
       { name: "Stop sale", href: "/stop-sale", icon: EnvelopeIcon, permission: "manage_stop_sale" },
       { name: "BAR", href: "/bar-calculator", icon: ReceiptPercentIcon, permission: "push_dedge_bar" },
+      { name: "Promotions", href: "/promotions", icon: TagIcon, permission: "view_promotions" },
     ],
   },
   {

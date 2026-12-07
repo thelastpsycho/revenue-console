@@ -50,8 +50,14 @@ def _now():
 # Permissions split off an existing key after that key already controlled
 # everyone's access to the capability - holders of the "parent" key are
 # backfilled with the new one once, so nobody's access shrinks on upgrade.
+# manage_users -> [view_promotions, manage_promotions] is different in kind:
+# Promotions is a brand-new page with no prior access to preserve, so there's
+# no real "parent" permission - manage_users (whoever can administer other
+# accounts) is used as a stand-in for "the admin" to give full access to on
+# rollout, without inventing a general admin-role concept this app doesn't
+# otherwise have.
 _SPLIT_PERMISSION_BACKFILL = {
-    "manage_users": ["manage_oauth_clients", "manage_mcp_keys"],
+    "manage_users": ["manage_oauth_clients", "manage_mcp_keys", "view_promotions", "manage_promotions"],
     "run_pipeline": ["manage_pipeline_schedule"],
     "manage_rms_settings": ["manage_rms_notes"],
     "run_pms_scrape": ["view_pms_scrape_logs"],
@@ -64,7 +70,7 @@ _NEW_PAGE_VIEW_PERMISSIONS = [
     "view_dashboard", "view_data", "view_rms", "view_mcp_access",
     "view_documentation", "view_administration",
 ]
-_PERMISSION_MIGRATION = "view_and_split_2026_11"
+_PERMISSION_MIGRATION = "promotions_permissions_2026_12"
 
 
 def _backfill_split_permissions(conn):

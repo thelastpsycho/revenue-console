@@ -23,6 +23,7 @@ const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalytic
 
 const SeasonCalendarView = () => import("./views/SeasonCalendarView.vue");
 const AllotmentRulesView = () => import("./views/AllotmentRulesView.vue");
+const PromotionsView = () => import("./views/PromotionsView.vue");
 const BetaForecastView = () => import("./views/BetaForecastView.vue");
 
 const AdministrationView = () => import("./views/AdministrationView.vue");
@@ -209,6 +210,17 @@ const router = createRouter({
         description:
           "Release rules per room type, the Deluxe Suite borrow trigger, and suite upgrade routing/buffers/holds.",
         permission: "manage_allotment_rules",
+      },
+    },
+    {
+      path: "/promotions",
+      name: "promotions",
+      component: PromotionsView,
+      meta: {
+        title: "Promotions",
+        description:
+          "OTA promotions based on BAR rate - discount, final rate, commission and net to hotel.",
+        permission: "view_promotions",
       },
     },
     {

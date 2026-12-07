@@ -40,6 +40,8 @@ PERMISSIONS = [
      "description": "Edit the named date ranges that set the yield engine's season tier."},
     {"key": "manage_allotment_rules", "label": "Manage allotment rules", "group": "Settings",
      "description": "Edit per-room-type release rules and suite upgrade routing."},
+    {"key": "manage_promotions", "label": "Manage promotions", "group": "Settings",
+     "description": "Edit the catalog of OTA promotions based on BAR rate."},
     {"key": "manage_stop_sale", "label": "Manage stop sale", "group": "Settings",
      "description": "Edit stop-sale rules/recipients and send stop-sale emails."},
     {"key": "manage_rms_settings", "label": "Manage RMS settings", "group": "Settings",
@@ -58,6 +60,8 @@ PERMISSIONS = [
      "description": "See the Documentation page."},
     {"key": "view_administration", "label": "View administration", "group": "Page access",
      "description": "See the Administration overview page."},
+    {"key": "view_promotions", "label": "View promotions", "group": "Page access",
+     "description": "See the Promotions page (read-only - manage_promotions is required to add, edit or delete)."},
     {"key": "view_forecast_beta", "label": "View forecast beta", "group": "Page access",
      "description": "See the Forecast & Price Recommendation beta page (shadow-mode only)."},
 ]
