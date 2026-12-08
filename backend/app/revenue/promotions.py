@@ -11,13 +11,19 @@ confirm each channel's rate). Final Rate and Net to Hotel are computed on
 every read from the room type's current BAR rate in bar_rates.db (see
 _current_bar_rates), so they always track whatever is actually being sold
 rather than going stale.
+
+A promotion can also carry a stay period (the guest's travel dates that
+qualify), a book period (the date range the booking must be made in) and a
+free-text note - record-keeping only, same as everything else here. The
+periods are each an optional start/end pair; unset means no restriction on
+that dimension.
 """
 
 import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 
 from ..infrastructure.paths import get_data_path
 from . import upgrade_reserves
@@ -98,6 +104,11 @@ def _connect():
             f"ALTER TABLE promotions ADD COLUMN combine_mode TEXT NOT NULL DEFAULT '{DEFAULT_COMBINE_MODE}'")
     except sqlite3.OperationalError:
         pass
+    for column in ("stay_start_date", "stay_end_date", "book_start_date", "book_end_date", "note"):
+        try:
+            conn.execute(f"ALTER TABLE promotions ADD COLUMN {column} TEXT")
+        except sqlite3.OperationalError:
+            pass
     conn.execute("""
         CREATE TABLE IF NOT EXISTS channels (
             channel TEXT PRIMARY KEY,
@@ -264,6 +275,41 @@ def _clean_pct(value, label):
     return float(value)
 
 
+def _clean_note(value):
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise ValidationError("Note must be text")
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > MAX_TEXT_LENGTH:
+        raise ValidationError(f"Note can be at most {MAX_TEXT_LENGTH} characters")
+    return value
+
+
+def _clean_iso_date(value, label):
+    if not isinstance(value, str) or not value:
+        raise ValidationError(f"{label} must be a date")
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise ValidationError(f"{label} must be a valid date (YYYY-MM-DD)")
+    return value
+
+
+def _clean_date_range(data, start_key, end_key, label):
+    """Both start and end, or neither - an unset range means no restriction."""
+    start, end = data.get(start_key), data.get(end_key)
+    if start in (None, "") and end in (None, ""):
+        return None, None
+    start = _clean_iso_date(start, f"{label} start date")
+    end = _clean_iso_date(end, f"{label} end date")
+    if end < start:
+        raise ValidationError(f"{label} end date can't be before its start date")
+    return start, end
+
+
 def _clean_promotion(data, known_channels):
     if not isinstance(data, dict):
         raise ValidationError("Promotion must be an object")
@@ -287,6 +333,10 @@ def _clean_promotion(data, known_channels):
     if combine_mode not in VALID_COMBINE_MODES:
         raise ValidationError(f"Combine mode must be one of {', '.join(VALID_COMBINE_MODES)}")
 
+    stay_start_date, stay_end_date = _clean_date_range(data, "stayStartDate", "stayEndDate", "Stay period")
+    book_start_date, book_end_date = _clean_date_range(data, "bookStartDate", "bookEndDate", "Book period")
+    note = _clean_note(data.get("note"))
+
     return {
         "channel": channel,
         "promotion_name": promotion_name,
@@ -294,6 +344,11 @@ def _clean_promotion(data, known_channels):
         "discount_pct": discount_pct,
         "additional_discount_pct": additional_discount_pct,
         "combine_mode": combine_mode,
+        "stay_start_date": stay_start_date,
+        "stay_end_date": stay_end_date,
+        "book_start_date": book_start_date,
+        "book_end_date": book_end_date,
+        "note": note,
     }
 
 
@@ -334,6 +389,11 @@ def _promotion(row, bar_rates, commissions):
         "finalRate": final_rate,
         "commissionPct": commission_pct,
         "netToHotel": net_to_hotel,
+        "stayStartDate": row["stay_start_date"],
+        "stayEndDate": row["stay_end_date"],
+        "bookStartDate": row["book_start_date"],
+        "bookEndDate": row["book_end_date"],
+        "note": row["note"],
     }
 
 
@@ -358,9 +418,11 @@ def add_promotion(data):
                        for r in conn.execute("SELECT * FROM channels").fetchall()}
         cur = conn.execute(
             "INSERT INTO promotions (channel, promotion_name, room_type, discount_pct, "
-            "additional_discount_pct, combine_mode) VALUES (?, ?, ?, ?, ?, ?)",
+            "additional_discount_pct, combine_mode, stay_start_date, stay_end_date, "
+            "book_start_date, book_end_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (clean["channel"], clean["promotion_name"], clean["room_type"], clean["discount_pct"],
-             clean["additional_discount_pct"], clean["combine_mode"]))
+             clean["additional_discount_pct"], clean["combine_mode"], clean["stay_start_date"],
+             clean["stay_end_date"], clean["book_start_date"], clean["book_end_date"], clean["note"]))
         row = conn.execute("SELECT * FROM promotions WHERE id = ?", (cur.lastrowid,)).fetchone()
         return _promotion(row, bar_rates, commissions)
 
@@ -374,9 +436,13 @@ def update_promotion(promotion_id, data):
                        for r in conn.execute("SELECT * FROM channels").fetchall()}
         cur = conn.execute(
             "UPDATE promotions SET channel = ?, promotion_name = ?, room_type = ?, "
-            "discount_pct = ?, additional_discount_pct = ?, combine_mode = ? WHERE id = ?",
+            "discount_pct = ?, additional_discount_pct = ?, combine_mode = ?, "
+            "stay_start_date = ?, stay_end_date = ?, book_start_date = ?, book_end_date = ?, "
+            "note = ? WHERE id = ?",
             (clean["channel"], clean["promotion_name"], clean["room_type"], clean["discount_pct"],
-             clean["additional_discount_pct"], clean["combine_mode"], promotion_id))
+             clean["additional_discount_pct"], clean["combine_mode"], clean["stay_start_date"],
+             clean["stay_end_date"], clean["book_start_date"], clean["book_end_date"], clean["note"],
+             promotion_id))
         if not cur.rowcount:
             return None
         row = conn.execute("SELECT * FROM promotions WHERE id = ?", (promotion_id,)).fetchone()

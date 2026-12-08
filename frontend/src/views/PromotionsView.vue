@@ -99,6 +99,24 @@
             <label for="promo-discount" class="mb-1 block font-semibold text-slate-600">Discount %</label>
             <input id="promo-discount" v-model.number="form.discountPct" type="number" min="0" max="100" step="0.1" required class="neu-input" />
           </div>
+          <div class="grid grid-cols-2 gap-2">
+            <DateRangeField
+              label="Stay period"
+              v-model:start="form.stayStartDate"
+              v-model:end="form.stayEndDate"
+              placeholder="Any stay dates"
+            />
+            <DateRangeField
+              label="Book period"
+              v-model:start="form.bookStartDate"
+              v-model:end="form.bookEndDate"
+              placeholder="Any booking dates"
+            />
+          </div>
+          <div>
+            <label for="promo-note" class="mb-1 block font-semibold text-slate-600">Note (optional)</label>
+            <input id="promo-note" v-model="form.note" maxlength="200" class="neu-input" placeholder="e.g. Needs manager approval" />
+          </div>
           <button
             v-if="!form.additionalDiscountEnabled"
             type="button"
@@ -235,6 +253,8 @@
                 <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Channel</th>
                 <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Promotion</th>
                 <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Room type</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Stay period</th>
+                <th class="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">Book period</th>
                 <th class="px-4 py-2.5 text-right text-[11px] font-bold uppercase tracking-wider text-slate-500">BAR rate</th>
                 <th class="px-4 py-2.5 text-right text-[11px] font-bold uppercase tracking-wider text-slate-500">Discount %</th>
                 <th class="px-4 py-2.5 text-right text-[11px] font-bold uppercase tracking-wider text-slate-500">Final rate</th>
@@ -249,8 +269,13 @@
                   <input type="checkbox" :checked="selectedIds.has(p.id)" @change="toggleSelected(p.id)" />
                 </td>
                 <td class="px-4 py-2 font-semibold">{{ p.channel }}</td>
-                <td class="px-4 py-2">{{ p.promotionName }}</td>
+                <td class="px-4 py-2">
+                  {{ p.promotionName }}
+                  <p v-if="p.note" class="max-w-[16rem] truncate font-normal text-slate-400" :title="p.note">{{ p.note }}</p>
+                </td>
                 <td class="whitespace-nowrap px-4 py-2">{{ p.roomType }}</td>
+                <td class="whitespace-nowrap px-4 py-2 text-slate-600">{{ formatPeriod(p.stayStartDate, p.stayEndDate) }}</td>
+                <td class="whitespace-nowrap px-4 py-2 text-slate-600">{{ formatPeriod(p.bookStartDate, p.bookEndDate) }}</td>
                 <td class="whitespace-nowrap px-4 py-2 text-right">{{ formatCurrency(p.barRate) }}</td>
                 <td class="whitespace-nowrap px-4 py-2 text-right">
                   <div v-if="p.additionalDiscountPct" class="flex items-center justify-end gap-1">
@@ -342,6 +367,7 @@ import axios from '../plugins/axios'
 import { confirmDialog } from '../composables/useDialog'
 import PageHeader from '../components/PageHeader.vue'
 import MultiSelectFilter from '../components/MultiSelectFilter.vue'
+import DateRangeField from '../components/DateRangeField.vue'
 import { useAuthStore } from '../stores/auth'
 
 const authStore = useAuthStore()
@@ -361,6 +387,11 @@ interface Promotion {
   finalRate: number | null
   commissionPct: number | null
   netToHotel: number | null
+  stayStartDate: string | null
+  stayEndDate: string | null
+  bookStartDate: string | null
+  bookEndDate: string | null
+  note: string | null
 }
 interface Channel {
   channel: string
@@ -392,9 +423,15 @@ const form = reactive<{
   additionalDiscountEnabled: boolean
   additionalDiscountPct: number | null
   combineMode: CombineMode
+  stayStartDate: string
+  stayEndDate: string
+  bookStartDate: string
+  bookEndDate: string
+  note: string
 }>({
   channels: [], promotionName: '', roomTypes: [], discountPct: null,
   additionalDiscountEnabled: false, additionalDiscountPct: null, combineMode: 'accumulative',
+  stayStartDate: '', stayEndDate: '', bookStartDate: '', bookEndDate: '', note: '',
 })
 const combinedDiscountPreview = computed(() => {
   const d1 = (form.discountPct || 0) / 100
@@ -431,6 +468,14 @@ function formatCurrency(value: number | null) {
 }
 function formatPct(value: number) {
   return `${value}%`
+}
+function formatDay(iso: string) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+function formatPeriod(start: string | null, end: string | null) {
+  if (!start || !end) return 'Any'
+  return start === end ? formatDay(start) : `${formatDay(start)} – ${formatDay(end)}`
 }
 
 const filterChannels = ref<string[]>([])
@@ -512,6 +557,7 @@ function resetForm() {
   Object.assign(form, {
     channels: [], promotionName: '', roomTypes: [], discountPct: null,
     additionalDiscountEnabled: false, additionalDiscountPct: null, combineMode: 'accumulative',
+    stayStartDate: '', stayEndDate: '', bookStartDate: '', bookEndDate: '', note: '',
   })
   formError.value = ''
 }
@@ -524,6 +570,9 @@ function edit(promo: Promotion) {
     roomTypes: [promo.roomType], discountPct: promo.discountPct,
     additionalDiscountEnabled: promo.additionalDiscountPct !== null,
     additionalDiscountPct: promo.additionalDiscountPct, combineMode: promo.combineMode,
+    stayStartDate: promo.stayStartDate || '', stayEndDate: promo.stayEndDate || '',
+    bookStartDate: promo.bookStartDate || '', bookEndDate: promo.bookEndDate || '',
+    note: promo.note || '',
   })
   formError.value = ''
 }
@@ -531,10 +580,15 @@ function edit(promo: Promotion) {
 async function save() {
   busy.value = true
   formError.value = ''
-  const discountFields = {
+  const extraFields = {
     discountPct: form.discountPct,
     additionalDiscountPct: form.additionalDiscountEnabled ? form.additionalDiscountPct : null,
     combineMode: form.combineMode,
+    stayStartDate: form.stayStartDate || null,
+    stayEndDate: form.stayEndDate || null,
+    bookStartDate: form.bookStartDate || null,
+    bookEndDate: form.bookEndDate || null,
+    note: form.note || null,
   }
   try {
     if (editingId.value) {
@@ -542,12 +596,12 @@ async function save() {
         channel: form.channels[0],
         promotionName: form.promotionName,
         roomType: form.roomTypes[0],
-        ...discountFields,
+        ...extraFields,
       })
     } else {
       for (const channel of form.channels) {
         for (const roomType of form.roomTypes) {
-          await axios.post('/api/promotions', { channel, promotionName: form.promotionName, roomType, ...discountFields })
+          await axios.post('/api/promotions', { channel, promotionName: form.promotionName, roomType, ...extraFields })
         }
       }
     }

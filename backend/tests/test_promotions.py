@@ -293,3 +293,95 @@ def test_delete_promotions_with_empty_list_deletes_nothing():
                       "roomType": ROOM_TYPE, "discountPct": 10})
     assert pr.delete_promotions([]) == 0
     assert len(pr.list_promotions()) == 1
+
+
+# --- stay / book period ----------------------------------------------------
+
+def test_stay_and_book_period_default_to_none():
+    promo = pr.add_promotion({"channel": "Booking.com", "promotionName": "x",
+                              "roomType": ROOM_TYPE, "discountPct": 10})
+    assert promo["stayStartDate"] is None
+    assert promo["stayEndDate"] is None
+    assert promo["bookStartDate"] is None
+    assert promo["bookEndDate"] is None
+
+
+def test_stay_and_book_period_round_trip():
+    promo = pr.add_promotion({
+        "channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE, "discountPct": 10,
+        "stayStartDate": "2027-01-01", "stayEndDate": "2027-01-31",
+        "bookStartDate": "2026-12-01", "bookEndDate": "2026-12-15",
+    })
+    assert promo["stayStartDate"] == "2027-01-01"
+    assert promo["stayEndDate"] == "2027-01-31"
+    assert promo["bookStartDate"] == "2026-12-01"
+    assert promo["bookEndDate"] == "2026-12-15"
+    reloaded = [p for p in pr.list_promotions() if p["id"] == promo["id"]][0]
+    assert reloaded["stayEndDate"] == "2027-01-31"
+
+
+def test_add_promotion_rejects_stay_period_with_only_start():
+    with pytest.raises(pr.ValidationError):
+        pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                          "discountPct": 10, "stayStartDate": "2027-01-01"})
+
+
+def test_add_promotion_rejects_stay_period_end_before_start():
+    with pytest.raises(pr.ValidationError):
+        pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                          "discountPct": 10, "stayStartDate": "2027-01-31", "stayEndDate": "2027-01-01"})
+
+
+def test_add_promotion_rejects_malformed_book_period_date():
+    with pytest.raises(pr.ValidationError):
+        pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                          "discountPct": 10, "bookStartDate": "01/01/2027", "bookEndDate": "2027-01-31"})
+
+
+def test_update_promotion_can_clear_a_previously_set_period():
+    promo = pr.add_promotion({
+        "channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE, "discountPct": 10,
+        "stayStartDate": "2027-01-01", "stayEndDate": "2027-01-31",
+    })
+    updated = pr.update_promotion(promo["id"], {
+        "channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE, "discountPct": 10,
+    })
+    assert updated["stayStartDate"] is None
+    assert updated["stayEndDate"] is None
+
+
+# --- note -------------------------------------------------------------------
+
+def test_note_defaults_to_none():
+    promo = pr.add_promotion({"channel": "Booking.com", "promotionName": "x",
+                              "roomType": ROOM_TYPE, "discountPct": 10})
+    assert promo["note"] is None
+
+
+def test_note_round_trips():
+    promo = pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                              "discountPct": 10, "note": "Needs manager approval"})
+    assert promo["note"] == "Needs manager approval"
+    reloaded = [p for p in pr.list_promotions() if p["id"] == promo["id"]][0]
+    assert reloaded["note"] == "Needs manager approval"
+
+
+def test_blank_note_normalizes_to_none():
+    promo = pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                              "discountPct": 10, "note": "   "})
+    assert promo["note"] is None
+
+
+def test_note_rejects_too_long_text():
+    with pytest.raises(pr.ValidationError):
+        pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                          "discountPct": 10, "note": "x" * (pr.MAX_TEXT_LENGTH + 1)})
+
+
+def test_update_promotion_can_clear_a_previously_set_note():
+    promo = pr.add_promotion({"channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE,
+                              "discountPct": 10, "note": "Some note"})
+    updated = pr.update_promotion(promo["id"], {
+        "channel": "Booking.com", "promotionName": "x", "roomType": ROOM_TYPE, "discountPct": 10,
+    })
+    assert updated["note"] is None
