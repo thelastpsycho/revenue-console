@@ -267,6 +267,75 @@ def cached_forecast(start, days, force=False, sections=SECTIONS):
     return result
 
 
+# Occupancy everywhere in the console is the PMS's own ReportForecastOccupancy
+# (roomsSold/roomCount). cached_forecast() keys its cache by the exact
+# start/days requested, so a never-seen range (any ad-hoc pace query) came back
+# empty while its fetch ran in the background - and callers silently lost
+# occupancy. hotel_occupancy() instead keeps ONE shared rolling window warm
+# (today + HOTEL_WINDOW_DAYS) and answers any range from it, topped up with
+# whatever other hotel rows earlier requests left in the cache.
+HOTEL_WINDOW_DAYS = 366
+
+
+def _cached_hotel_rows():
+    """Every hotel-section row in the cache, newest fetch winning per date."""
+    out = {}
+    try:
+        with _cache_db() as conn:
+            rows = conn.execute("SELECT payload FROM forecast_cache WHERE key LIKE '%:hotel' "
+                                "AND payload IS NOT NULL ORDER BY fetched").fetchall()
+    except sqlite3.Error:
+        return out
+    for row in rows:
+        try:
+            for r in json.loads(row["payload"]):
+                out[r["date"]] = r
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def _loaded(result):
+    state = result["sections"]["hotel"]
+    return state.get("loaded", bool(result["hotel"]))
+
+
+def hotel_occupancy(start, end, wait_seconds=0):
+    """PMS occupancy for every date in start..end (date objects).
+
+    Returns {"rows": {iso_date: {"roomsSold", "roomCount", "occupancy"}},
+             "state": <shared window's section state>, "pending": bool}.
+    pending=True means a PMS fetch that could still fill a missing date is
+    running. wait_seconds blocks (polling the cache) until the shared window
+    has loaded at least once - for callers like the MCP that must not answer
+    without the PMS figure."""
+    from . import booking_events as be
+    today = be._today()
+    window_end = today + timedelta(days=HOTEL_WINDOW_DAYS - 1)
+    window = cached_forecast(today, HOTEL_WINDOW_DAYS, sections=("hotel",))
+    deadline = time.time() + max(0, wait_seconds)
+    while not _loaded(window) and window["sections"]["hotel"].get("refreshing") and time.time() < deadline:
+        time.sleep(1)
+        window = cached_forecast(today, HOTEL_WINDOW_DAYS, sections=("hotel",))
+    merged = _cached_hotel_rows()
+    merged.update({r["date"]: r for r in window["hotel"]})
+    days = [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+    pending = bool(window["sections"]["hotel"].get("refreshing"))
+    # Dates outside the rolling window (history, or beyond a year out) fall back
+    # to an exact-range fetch, as before.
+    if any(d not in merged for d in days) and (start < today or end > window_end):
+        exact = cached_forecast(start, len(days), sections=("hotel",))
+        merged.update({r["date"]: r for r in exact["hotel"]})
+        pending = pending or bool(exact["sections"]["hotel"].get("refreshing"))
+    rows = {}
+    for d in days:
+        r = merged.get(d)
+        if r and r.get("roomsSold") is not None and r.get("roomCount"):
+            rows[d] = {"roomsSold": r["roomsSold"], "roomCount": r["roomCount"],
+                       "occupancy": r["roomsSold"] / r["roomCount"] * 100}
+    return {"rows": rows, "state": window["sections"]["hotel"], "pending": pending}
+
+
 CHANNEL_KEY = "channel"
 
 

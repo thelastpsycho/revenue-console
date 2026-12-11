@@ -61,7 +61,7 @@
       <h2 class="font-semibold">What this app is</h2>
       <p class="text-sm text-slate-700">
         Revenue Console is the inventory and revenue-automation tool for The
-        Anvaya Beach Resort Bali (79 rooms, Kuta). It reads room availability
+        Anvaya Beach Resort Bali (493 rooms, Kuta). It reads room availability
         out of two systems the hotel already uses — the hospitality
         <strong>PMS</strong> (property management system) and
         <strong>D-EDGE</strong> (the channel manager that distributes rates

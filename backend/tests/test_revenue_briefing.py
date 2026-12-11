@@ -9,6 +9,7 @@ from test_rms import api_row, client
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(be, 'get_data_path', lambda name: str(tmp_path/name))
     monkeypatch.setattr(rms_budget, 'get_data_path', lambda name: str(tmp_path/name))
+    monkeypatch.setattr(fc, 'get_data_path', lambda name: str(tmp_path/name))
     monkeypatch.setattr(be, '_today', lambda: date(2026,10,13))
     with be._db() as conn:
         be._set_meta(conn,'backfillFrom','2023-01-01')

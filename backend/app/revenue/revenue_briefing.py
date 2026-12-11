@@ -36,11 +36,12 @@ def briefing():
     today = be._today()
     end = today + timedelta(days=29)
     rows = be.pace_table(today.isoformat(), end.isoformat(), pickup_days=7, comparison='calendar')
-    # Persistent forecast cache responds immediately; report sections refresh in background.
-    forecast = rms_forecast.cached_forecast(today, 30, sections=("hotel",))
-    hotel_state = forecast['sections']['hotel']
-    capacity = {r['date']: r['roomCount'] for r in forecast['hotel']}
-    pms_sold = {r['date']: r['roomsSold'] for r in forecast['hotel']}
+    # Shared, always-warm PMS window (rms_forecast.hotel_occupancy) responds
+    # immediately; it refreshes in the background.
+    occ = rms_forecast.hotel_occupancy(today, end)
+    hotel_state = occ['state']
+    capacity = {d: r['roomCount'] for d, r in occ['rows'].items()}
+    pms_sold = {d: r['roomsSold'] for d, r in occ['rows'].items()}
     sync = be.status()
     thresholds = rms_workspace.get_settings()['thresholds']
     attention = []

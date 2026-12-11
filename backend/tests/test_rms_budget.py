@@ -6,6 +6,7 @@ import openpyxl
 import pytest
 
 from app.revenue import rms_budget as rb
+from app.revenue import rms_forecast
 from app.revenue import booking_events as be
 from app.revenue.rms_reports import build_reports
 from test_rms import api_row
@@ -15,6 +16,10 @@ from test_rms import api_row
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(rb, "get_data_path", lambda name: str(tmp_path / name))
     monkeypatch.setattr(be, "get_data_path", lambda name: str(tmp_path / name))
+    # Pace reads PMS occupancy through rms_forecast: keep its cache in tmp and
+    # never let a background refresh try to reach the real PMS.
+    monkeypatch.setattr(rms_forecast, "get_data_path", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(rms_forecast, "_refresh", lambda *a, **k: None)
     monkeypatch.setattr(be, "_today", lambda: date(2026, 10, 1))
     return tmp_path
 

@@ -797,6 +797,24 @@ def final_rooms_series(history, start, end, rules, room_type=None, market_id=Non
     return out
 
 
+def _inventory_occupancy():
+    """{iso_date: occupancy %} from the last pipeline run's combined inventory,
+    or {} when it hasn't been built. Fallback only - see pace_table."""
+    try:
+        from ..stop_sale.rules import load_combined_rows
+        rows = load_combined_rows()
+    except Exception:
+        return {}
+    out = {}
+    for r in rows:
+        try:
+            if r.get("Occupancy") is not None:
+                out[r["Date"]] = float(r["Occupancy"])
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 @cached_report
 def pace_table(start, end, room_type=None, market_id=None, today=None, pickup_days=7,
                comparison="weekday", comparison_start=None, channels=None, company_ids=None,
@@ -819,9 +837,22 @@ def pace_table(start, end, room_type=None, market_id=None, today=None, pickup_da
     # revenue_briefing.py): "rooms" above counts every confirmed reservation,
     # which the PMS doesn't count as sold until a room is actually assigned to
     # it, so rooms/capacity reads a few points above the PMS's own figure.
-    from . import rms_forecast
-    pms_hotel = ({} if room_type or market_id or channels or company_ids or nationality_ids or group
-                 else {r["date"]: r for r in rms_forecast.cached_forecast(s, (e - s).days + 1, sections=("hotel",))["hotel"]})
+    # hotel_occupancy() answers any range from one shared, always-warm PMS window
+    # (see rms_forecast); if a date still has no PMS figure, the last pipeline
+    # run's combined-inventory occupancy stands in, labelled occupancySource
+    # "inventory", and the result isn't cached while the PMS fetch is pending.
+    from . import rms_forecast, report_cache
+    whole_hotel = not (room_type or market_id or channels or company_ids or nationality_ids or group)
+    pms_hotel, inventory_occ = {}, {}
+    if whole_hotel:
+        occ = rms_forecast.hotel_occupancy(s, e)
+        pms_hotel = occ["rows"]
+        missing = [(s + timedelta(days=i)).isoformat() for i in range((e - s).days + 1)
+                   if (s + timedelta(days=i)).isoformat() not in pms_hotel]
+        if missing:
+            inventory_occ = _inventory_occupancy()
+            if occ["pending"]:
+                report_cache.no_store()
     settings = get_settings()
     rules, fx_rate = settings["revenueRules"], settings["usdIdrRate"]
     with _db_lock, _db() as conn:
@@ -874,12 +905,19 @@ def pace_table(start, end, room_type=None, market_id=None, today=None, pickup_da
         pms_row = pms_hotel.get(day)
         pms_sold = pms_row["roomsSold"] if pms_row else None
         pms_count = pms_row["roomCount"] if pms_row else None
+        pms_occ = pms_sold / pms_count * 100 if pms_sold is not None and pms_count else None
+        inv_occ = inventory_occ.get(day) if pms_occ is None else None
+        occ_source = "pms" if pms_occ is not None else "inventory" if inv_occ is not None else None
         out.append({
             "date": day, "lyDate": ly, **cur,
             "budgetRooms": day_budget["rooms"] if day_budget else None,
             "budgetRevenue": day_budget["revenue"] if day_budget else None,
             "pmsRoomsSold": pms_sold, "pmsRoomCount": pms_count,
-            "pmsOccupancy": pms_sold / pms_count * 100 if pms_sold is not None and pms_count else None,
+            "pmsOccupancy": pms_occ,
+            # Best available whole-hotel occupancy %: the PMS figure, else the
+            # last pipeline run's inventory occupancy. Never rooms/capacity.
+            "occupancy": pms_occ if pms_occ is not None else inv_occ,
+            "occupancySource": occ_source,
             "pickupRooms": cur["rooms"] - prev["rooms"] if pickup_quality != "unavailable" else None,
             "pickupRevenue": cur["revenue"] - prev["revenue"] if pickup_quality != "unavailable" else None,
             "pickupNetRevenue": cur["netRevenue"] - prev["netRevenue"] if pickup_quality != "unavailable" else None,

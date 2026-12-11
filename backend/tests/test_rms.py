@@ -19,6 +19,10 @@ TODAY = date(2026, 10, 11)
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(be, "get_data_path", lambda name: str(tmp_path / name))
+    # Pace reads PMS occupancy through rms_forecast: keep its cache in tmp and
+    # never let a background refresh try to reach the real PMS.
+    monkeypatch.setattr(rms_forecast, "get_data_path", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(rms_forecast, "_refresh", lambda *a, **k: None)
     monkeypatch.setattr(be, "_today", lambda: TODAY)
     monkeypatch.setattr(be, "_company_backfill_attempted", False)
     return tmp_path

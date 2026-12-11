@@ -26,6 +26,8 @@ class FakeBackend:
 
     def __init__(self, valid_keys=(API_KEY,)):
         self.requests = []
+        self.pace_rows = []
+        self.occupancy_rows = []
         self.valid_tokens = {f"Bearer {k}" for k in valid_keys}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -38,7 +40,11 @@ class FakeBackend:
         if path == "/api/db/combined-inventory":
             return httpx.Response(200, json={"status": "success", "data": INVENTORY, "updated_at": "2026-10-23T01:00:00+00:00"})
         if path == "/api/rms/pace":
-            return httpx.Response(200, json={"status": "success", "rows": [], "echo": dict(request.url.params)})
+            return httpx.Response(200, json={"status": "success", "rows": [dict(r) for r in self.pace_rows],
+                                             "echo": dict(request.url.params)})
+        if path == "/api/rms/occupancy":
+            return httpx.Response(200, json={"status": "success", "rows": self.occupancy_rows,
+                                             "echo": dict(request.url.params), "pending": False})
         if path == "/api/rms/briefing":
             return httpx.Response(200, json={"status": "success", "today": "2026-10-23", "periods": [],
                                              "caller": request.headers.get("Authorization")})
@@ -93,6 +99,52 @@ async def test_pace_maps_arguments_to_backend_params():
     assert data["echo"] == {"start": "2026-12-01", "end": "2026-12-31", "pickupDays": "14",
                             "comparison": "calendar", "marketId": "8", "channels": "booking,agoda",
                             "companyIds": "3,7"}
+
+
+PMS_26 = {"date": "2026-12-26", "roomsSold": 450, "roomCount": 493, "occupancy": 450 / 493 * 100, "source": "pms"}
+
+
+@pytest.mark.anyio
+async def test_pace_fills_missing_pms_occupancy_from_the_pms():
+    """If pace answers before the PMS fetch finishes, the tool waits on
+    /api/rms/occupancy and fills the row - never leaves only rooms to divide."""
+    backend, mcp = make()
+    backend.pace_rows = [{"date": "2026-12-26", "rooms": 479, "pmsOccupancy": None,
+                          "occupancy": 96.3, "occupancySource": "inventory"}]
+    backend.occupancy_rows = [PMS_26]
+    async with Client(mcp) as c:
+        data = payload(await c.call_tool("get_pace", {"start": "2026-12-26", "end": "2026-12-26"}))
+    row = data["rows"][0]
+    assert row["occupancySource"] == "pms" and row["pmsRoomsSold"] == 450
+    assert round(row["occupancy"], 2) == 91.28 and row["occupancy"] == row["pmsOccupancy"]
+    occ_call = [r for r in backend.requests if r.url.path == "/api/rms/occupancy"][0]
+    assert occ_call.url.params["wait"] == str(server.OCCUPANCY_WAIT_SECONDS)
+
+
+@pytest.mark.anyio
+async def test_pace_skips_the_occupancy_call_when_pms_is_present_or_filtered():
+    backend, mcp = make()
+    backend.pace_rows = [{"date": "2026-12-26", "rooms": 479, "occupancy": 91.3, "occupancySource": "pms"}]
+    async with Client(mcp) as c:
+        await c.call_tool("get_pace", {"start": "2026-12-26", "end": "2026-12-26"})
+        backend.pace_rows = [{"date": "2026-12-26", "rooms": 12, "occupancy": None, "occupancySource": None}]
+        await c.call_tool("get_pace", {"start": "2026-12-26", "end": "2026-12-26", "room_type": "DLX"})
+    assert not [r for r in backend.requests if r.url.path == "/api/rms/occupancy"]
+
+
+@pytest.mark.anyio
+async def test_get_occupancy_asks_the_backend_to_wait_for_the_pms():
+    backend, mcp = make()
+    backend.occupancy_rows = [PMS_26]
+    async with Client(mcp) as c:
+        data = payload(await c.call_tool("get_occupancy", {"start": "2026-12-26", "end": "2026-12-26"}))
+    assert data["rows"][0]["roomsSold"] == 450
+    assert data["echo"] == {"start": "2026-12-26", "end": "2026-12-26", "wait": str(server.OCCUPANCY_WAIT_SECONDS)}
+
+
+def test_instructions_make_pms_occupancy_the_rule():
+    assert "493 rooms" in server.INSTRUCTIONS and "79 rooms" not in server.INSTRUCTIONS
+    assert "NEVER compute occupancy as rooms / capacity" in server.INSTRUCTIONS
 
 
 @pytest.mark.anyio

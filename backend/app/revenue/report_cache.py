@@ -15,6 +15,15 @@ _cache = OrderedDict()
 _pending = set()
 _condition = threading.Condition()
 _metrics = defaultdict(lambda: deque(maxlen=200))
+_local = threading.local()
+
+
+def no_store():
+    """Called from inside a cached report: return this result, but don't cache
+    it - e.g. pace answered while a PMS occupancy fetch was still running, so
+    the next call should pick up the real figure instead of a cached null.
+    Propagates to any cached report that called this one."""
+    _local.no_store = True
 
 
 def fingerprint():
@@ -52,9 +61,12 @@ def cached_report(function):
                     continue
                 _pending.add(key)
                 break
+        outer_no_store = getattr(_local, 'no_store', False)
+        _local.no_store = False
         try:
             value = function(*args, **kwargs)
-            if revision == fingerprint():
+            skip = _local.no_store
+            if revision == fingerprint() and not skip:
                 with _condition:
                     _cache[key] = (revision, time.monotonic(), copy.deepcopy(value))
                     while len(_cache) > MAX_ENTRIES:
@@ -62,6 +74,7 @@ def cached_report(function):
             mark_cache('miss')
             return value
         finally:
+            _local.no_store = outer_no_store or getattr(_local, 'no_store', False)
             with _condition:
                 _pending.discard(key)
                 _condition.notify_all()

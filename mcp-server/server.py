@@ -59,7 +59,16 @@ from mcp.types import Icon, ToolAnnotations
 
 INSTRUCTIONS = """\
 Read-only data from Revenue Console, the revenue/inventory system for The Anvaya
-Beach Resort Bali (79 rooms, Kuta). Dates are YYYY-MM-DD in hotel time (Asia/Makassar).
+Beach Resort Bali (493 rooms, Kuta). Dates are YYYY-MM-DD in hotel time (Asia/Makassar).
+
+OCCUPANCY RULE - always the PMS figure
+- Occupancy % is ALWAYS the PMS's own ReportForecastOccupancy (roomsSold /
+  roomCount): get_occupancy, or the "occupancy" / "pmsOccupancy" fields in
+  get_pace and get_revenue_briefing. NEVER compute occupancy as rooms / capacity
+  from pace or reports: "rooms" counts every confirmed reservation, including
+  ones the PMS hasn't assigned a room to yet, and reads 3-6 points too high.
+- If a row's occupancySource is "inventory" (last pipeline run, PMS fetch still
+  pending) say so; if occupancy is null, say it's unavailable - don't fill it in.
 
 Where the numbers come from
 - Bookings / pace / pickup / reports come from booking_events.db, an append-only
@@ -76,14 +85,17 @@ Where the numbers come from
 - Inventory, yield allocation and stop-sale come from the last pipeline run;
   call get_data_health first if freshness matters.
 
-Start with get_revenue_briefing for "how are we doing", get_pace for a date
-range, get_pickup_by_group for "who booked", and list_filters to turn names
-(market, company, room type, channel) into the ids other tools take.
+Start with get_revenue_briefing for "how are we doing", get_occupancy for
+occupancy by date, get_pace for a date range, get_pickup_by_group for "who
+booked", and list_filters to turn names (market, company, room type, channel)
+into the ids other tools take.
 """
 
 DEFAULT_URL = "http://backend:5666"
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 MAX_RANGE_DAYS = 366
+# How long get_pace/get_occupancy let the backend wait for a PMS occupancy fetch.
+OCCUPANCY_WAIT_SECONDS = 45
 # A client (e.g. claude.ai) fetches this itself, so it must be the console's
 # public URL, never the internal docker-network REVENUE_CONSOLE_URL.
 ICON_URL = "https://revcon.krisnatha.com/favicon.svg"
@@ -229,11 +241,12 @@ def build_server(client: ConsoleClient) -> MCPServer:
         budgetRooms/budgetRevenue, and quality flags. Also returns booking-sync status,
         the operator's day notes and BAR context for the range.
 
-        For occupancy %, use pmsOccupancy/pmsRoomsSold/pmsRoomCount (the PMS's own
-        ReportForecastOccupancy figures, attached whole-hotel only - null under any
-        filter below) - do NOT compute occupancy as rooms/capacity: "rooms" counts
-        every confirmed reservation, which the PMS doesn't count as sold until a room
-        is actually assigned to it, so that ratio reads a few points above the truth.
+        Occupancy %: use each row's "occupancy" (PMS roomsSold/roomCount, with
+        occupancySource "pms"; pmsRoomsSold/pmsRoomCount carry the raw figures). It is
+        whole-hotel only - null under any filter below. NEVER compute occupancy as
+        rooms/capacity: "rooms" counts every confirmed reservation, including ones the
+        PMS hasn't assigned a room to yet, so that ratio reads 3-6 points too high.
+        "rooms" is on-the-books demand for pickup/STLY comparisons, not occupancy.
 
         comparison: "weekday" = same weekday 364 days earlier, "calendar" = same date,
         "custom" = range starting at comparison_start. as_of pins the pickup window's
@@ -242,10 +255,46 @@ def build_server(client: ConsoleClient) -> MCPServer:
         - get ids from list_filters. group: "fit" or "group" (group block bookings) -
         nationality is blank/"unassigned" until check-in on bookings still on the books."""
         _check_range(start, end)
-        return await client.get("/api/rms/pace", {
+        auth = _forwarded_auth(ctx)
+        body = await client.get("/api/rms/pace", {
             "start": start, "end": end, "pickupDays": pickup_days, "asOf": as_of,
             **_filters(room_type, market_id, channels, company_ids, comparison, comparison_start,
-                      nationality_ids, group)}, auth=_forwarded_auth(ctx))
+                      nationality_ids, group)}, auth=auth)
+        whole_hotel = not (room_type or market_id or channels or company_ids or nationality_ids or group)
+        if whole_hotel:
+            await _fill_pms_occupancy(body.get("rows") or [], auth)
+        return body
+
+    async def _fill_pms_occupancy(rows: list[dict[str, Any]], auth: str | None) -> None:
+        """Pace can come back before the backend's PMS occupancy fetch finishes.
+        Block on /api/rms/occupancy (which waits for the PMS) and fill those rows,
+        so the model always gets the PMS figure rather than reaching for rooms/capacity."""
+        gaps = [r for r in rows if r.get("occupancySource") != "pms" and r.get("date")]
+        if not gaps:
+            return
+        days = sorted(r["date"] for r in gaps)
+        occ = await client.get("/api/rms/occupancy", {"start": days[0], "end": days[-1],
+                                                      "wait": OCCUPANCY_WAIT_SECONDS}, auth=auth)
+        by_date = {r["date"]: r for r in occ.get("rows", []) if r.get("source") == "pms"}
+        for r in gaps:
+            pms = by_date.get(r["date"])
+            if pms:
+                r.update({"pmsRoomsSold": pms["roomsSold"], "pmsRoomCount": pms["roomCount"],
+                          "pmsOccupancy": pms["occupancy"], "occupancy": pms["occupancy"],
+                          "occupancySource": "pms"})
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_occupancy(ctx: Context, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+        """Whole-hotel occupancy % per stay date, straight from the PMS
+        (ReportForecastOccupancy roomsSold / roomCount) - THE occupancy figure for
+        this hotel; use it for any occupancy question, threshold check (e.g. 75%/85%
+        close-out rules) or report. Default range: today + 29 days, max 366. Waits for
+        the PMS if its cache is still loading; a null occupancy means the PMS has no
+        figure for that date - report it as unavailable, never estimate it."""
+        _check_range(start, end)
+        return await client.get("/api/rms/occupancy", {"start": start, "end": end,
+                                                       "wait": OCCUPANCY_WAIT_SECONDS},
+                                auth=_forwarded_auth(ctx))
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_pickup_by_group(ctx: Context, start: str | None = None, end: str | None = None,

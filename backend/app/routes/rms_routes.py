@@ -68,6 +68,34 @@ def forecast():
     return jsonify({"status": "success", **result})
 
 
+MAX_OCCUPANCY_WAIT = 60
+
+
+@bp.route('/api/rms/occupancy', methods=['GET'])
+def occupancy():
+    """Whole-hotel PMS occupancy (ReportForecastOccupancy roomsSold/roomCount)
+    per stay date - the console's one occupancy source. wait=<seconds> (max 60)
+    blocks until the shared PMS window has loaded, for callers that must not
+    answer without it."""
+    try:
+        start = _date_arg("start", booking_events._today())
+        end = _date_arg("end", start + timedelta(days=29))
+        wait = min(max(float(request.args.get("wait", 0)), 0), MAX_OCCUPANCY_WAIT)
+    except ValueError:
+        return _error("start/end must be YYYY-MM-DD and wait a number", 400)
+    if end < start or (end - start).days >= MAX_PACE_DAYS:
+        return _error(f"end must be on or after start and the range at most {MAX_PACE_DAYS} days", 400)
+    occ = rms_forecast.hotel_occupancy(start, end, wait_seconds=wait)
+    rows = []
+    for i in range((end - start).days + 1):
+        d = (start + timedelta(days=i)).isoformat()
+        r = occ["rows"].get(d)
+        rows.append({"date": d, "roomsSold": r["roomsSold"] if r else None,
+                     "roomCount": r["roomCount"] if r else None,
+                     "occupancy": r["occupancy"] if r else None, "source": "pms" if r else None})
+    return jsonify({"status": "success", "rows": rows, "state": occ["state"], "pending": occ["pending"]})
+
+
 @bp.route('/api/rms/pace', methods=['GET'])
 def pace():
     try:
