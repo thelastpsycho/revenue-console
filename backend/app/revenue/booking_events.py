@@ -560,12 +560,19 @@ def state_as_of(history, as_of):
     return result
 
 
-# Tentative ("T") and Waiting list/Queue ("Q") hold inventory in the PMS UI
-# but aren't confirmed; No-show ("N") means the room went unused. The PMS's
-# own ReportForecastOccupancy excludes all three from RoomUsed, so pace's
-# room count must too, or OTB occupancy overstates the PMS's own figure
-# (the historical cause of pace reading ~3pts above the PMS forecast tab).
-NOT_ON_BOOKS = {"T", "Q", "N"}
+# Waiting list/Queue ("Q") holds inventory in the PMS UI but isn't
+# confirmed; No-show ("N") means the room went unused - both are excluded
+# from the PMS's own ReportForecastOccupancy RoomUsed, so pace's room count
+# matches. Tentative ("T") is deliberately NOT included here: on this
+# property's PMS, a Tentative hold does impact occupancy (per the operator),
+# so it counts as on-the-books the same as a Definite reservation -
+# including a Tentative reservation that's later cancelled, which must then
+# show up as a cancellation instead of vanishing without ever having
+# counted (previously excluding "T" here made pace read ~3pts above the PMS
+# forecast tab; that comparison itself is unaffected since displayed
+# occupancy % is sourced from the PMS's own roomsSold/roomCount, not from
+# this room count).
+NOT_ON_BOOKS = {"Q", "N"}
 
 
 def _active(r, as_of):
@@ -613,11 +620,13 @@ def is_group(r):
 
 
 def _matches(r, room_type, market_id, channels=None, company_ids=None, nationality_ids=None, group=None):
-    # Zero-rate reservations are complimentary/house-use rooms. The PMS's own
-    # forecast occupancy report excludes them from RoomUsed and reports them
-    # separately (Complimentary/HouseUse) - pace's OTB rooms count must match
-    # that exclusion, or it overstates occupancy relative to the PMS figure.
-    return r.get("room_rate") != 0 and (not room_type or r["type_id"] == room_type) and (
+    # A zero room_rate is not treated as a signal to exclude a reservation -
+    # it's just as likely to be a Tentative hold whose rate hasn't been
+    # loaded yet as it is a genuine complimentary/house-use room, and this
+    # property counts a Tentative hold as on-the-books regardless of rate
+    # (per the operator). Whether a reservation counts is purely a function
+    # of status (_active), not rate.
+    return (not room_type or r["type_id"] == room_type) and (
         market_id in (None, "") or r["market_id"] == int(market_id)) and (
         not channels or channel_bucket(r.get("company"))[0] in channels) and (
         not company_ids or r.get("company_id") in company_ids) and (

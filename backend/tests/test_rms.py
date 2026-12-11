@@ -101,11 +101,12 @@ def test_on_the_books_respects_booking_and_cancel_dates():
         (1_000_000 - be.BREAKFAST_IDR) / (1 + be.TAX_SERVICE_RATE))
 
 
-def test_on_the_books_excludes_tentative_queue_and_no_show(data_dir):
-    """The PMS's own ReportForecastOccupancy counts only Definite/In House
-    rooms as "used" - Tentative holds, waiting-list Queue entries and
-    No-shows must be excluded from pace's room count too, or OTB occupancy
-    reads higher than the PMS's own forecast for the same dates."""
+def test_on_the_books_excludes_queue_and_no_show_but_counts_tentative(data_dir):
+    """Waiting-list Queue entries and No-shows are excluded from pace's room
+    count, matching the PMS's own ReportForecastOccupancy. Tentative holds
+    are NOT excluded - on this property's PMS, a Tentative hold impacts
+    occupancy the same as a Definite reservation, so it must count as
+    on-the-books too (confirmed by the operator)."""
     be.upsert([
         api_row(1, "2026-10-01", "2026-10-20", "2026-10-21", status="D"),
         api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", status="T"),
@@ -114,7 +115,7 @@ def test_on_the_books_excludes_tentative_queue_and_no_show(data_dir):
         api_row(5, "2026-10-01", "2026-10-20", "2026-10-21", status="I"),
     ])
     otb = be.on_the_books("2026-10-20", "2026-10-21", "2026-10-11")
-    assert otb["2026-10-20"]["rooms"] == 2  # only the Definite and In House rows
+    assert otb["2026-10-20"]["rooms"] == 3  # Definite, Tentative and In House rows
 
 
 def test_ingest_computes_net_rate_net_of_breakfast_and_tax_excludes_usd(data_dir):
@@ -129,49 +130,53 @@ def test_ingest_computes_net_rate_net_of_breakfast_and_tax_excludes_usd(data_dir
     assert net_rates[2] is None
 
 
-def test_adr_basis_converts_usd_nights_and_excludes_comp_rooms():
+def test_adr_basis_converts_usd_nights_and_counts_zero_rate_rooms():
     be.upsert([
         api_row(1, "2026-10-01", "2026-10-20", "2026-10-21", rate=1_560_000.0),
-        api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", rate=0.0),               # comp/house-use: excluded entirely
+        api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", rate=0.0),               # counts, contributes $0
         api_row(3, "2026-10-01", "2026-10-20", "2026-10-21", currency="USD", rate=150.0),
     ])
     day = be.pace_table("2026-10-20", "2026-10-20")[0]
-    # Zero-rate rooms don't count toward OTB rooms, matching the PMS's own
-    # RoomUsed definition (which reports Complimentary/HouseUse separately).
-    assert (day["rooms"], day["idrRooms"]) == (2, 2)
+    # A zero-rate room (e.g. a Tentative hold whose rate isn't loaded yet)
+    # counts toward rooms/idrRooms the same as any other reservation - it
+    # just contributes $0 revenue, since whether a reservation counts is a
+    # function of status, not rate.
+    assert (day["rooms"], day["idrRooms"]) == (3, 3)
     usd_idr = 150.0 * 16000  # default usdIdrRate
     expected_net = (1_560_000 - be.BREAKFAST_IDR) / (1 + be.TAX_SERVICE_RATE) + (usd_idr - be.BREAKFAST_IDR) / (1 + be.TAX_SERVICE_RATE)
-    assert day["netRevenue"] == pytest.approx(expected_net)               # (1,560,000 - 350,000)/1.21 + (USD converted - 350,000)/1.21
-    assert day["netRevenue"] / day["idrRooms"] == pytest.approx(expected_net / 2)
+    assert day["netRevenue"] == pytest.approx(expected_net)               # (1,560,000 - 350,000)/1.21 + (USD converted - 350,000)/1.21 + 0
+    assert day["netRevenue"] / day["idrRooms"] == pytest.approx(expected_net / 3)
 
 
-def test_matches_excludes_zero_rate_comp_or_house_use_rooms():
+def test_matches_does_not_exclude_zero_rate_rooms():
     comp = {"room_rate": 0.0, "type_id": "DLT", "market_id": 8}
     paid = {"room_rate": 1_000_000.0, "type_id": "DLT", "market_id": 8}
-    assert not be._matches(comp, None, None)
+    assert be._matches(comp, None, None)
     assert be._matches(paid, None, None)
 
 
-def test_on_the_books_excludes_comp_and_house_use_rooms():
+def test_on_the_books_counts_zero_rate_rooms():
     be.upsert([
         api_row(1, "2026-10-01", "2026-10-20", "2026-10-21"),             # paid
-        api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", rate=0.0),   # comp/house-use
+        api_row(2, "2026-10-01", "2026-10-20", "2026-10-21", rate=0.0),   # zero-rate, still counts
     ])
     otb = be.on_the_books("2026-10-20", "2026-10-20", "2026-10-11")
-    assert (otb["2026-10-20"]["rooms"], otb["2026-10-20"]["idrRooms"]) == (1, 1)
+    assert (otb["2026-10-20"]["rooms"], otb["2026-10-20"]["idrRooms"]) == (2, 2)
 
 
-def test_pace_table_excludes_comp_rooms_from_otb_and_pickup():
+def test_pace_table_counts_zero_rate_rooms_including_as_pickup():
     with be._db() as conn:
         be._set_meta(conn, "backfillFrom", "2023-01-01")
     be.upsert([
         api_row(1, "2026-09-01", "2026-10-20", "2026-10-21"),                     # paid, booked early
-        api_row(2, "2026-10-06", "2026-10-20", "2026-10-21", rate=0.0),           # comp, within last 7 days
+        api_row(2, "2026-10-06", "2026-10-20", "2026-10-21", rate=0.0),           # zero-rate, within last 7 days
     ])
     row = be.pace_table("2026-10-20", "2026-10-20")[0]
-    # The comp reservation never counts toward rooms or pickup, matching the
-    # PMS forecast report's RoomUsed (which excludes comp/house-use rooms).
-    assert (row["rooms"], row["pickupRooms"]) == (1, 0)
+    # The zero-rate reservation now counts toward rooms, and since its
+    # reservation_date falls inside the last-7-days pickup window, it shows
+    # up as pickup too - whether a reservation counts is a function of
+    # status, not rate.
+    assert (row["rooms"], row["pickupRooms"]) == (2, 1)
 
 
 def test_ingest_captures_company_id_and_name(data_dir):
