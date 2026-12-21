@@ -37,6 +37,7 @@ from .bar_updater import (
     HOTEL_ID,
     _dismiss_unexpected_alert,
     _dump_login_diagnostics,
+    _perform_login,
     _wait_for_device_authorization,
     ensure_logged_in,
     log,
@@ -216,17 +217,42 @@ def _ensure_bar_rate_selected(driver, timeout=15):
     driver.find_element(By.TAG_NAME, "body").click()
 
 
-def _open_planning(driver):
-    """Load Planning/Monthly. It enforces the device-trust check more strictly
-    than ensure_logged_in's probe page, so re-check for it here."""
+def _open_planning(driver, username=None, password=None):
+    """Load Planning/Monthly. It enforces session/device checks more strictly
+    than ensure_logged_in's probe page (the pricing-grid "apply" screen), so
+    re-check for both failure modes here:
+
+    - the existing "/Device" bounce (same extranet.availpro.com domain,
+      just needs the emailed device code - see _wait_for_device_authorization).
+    - as of 2026-12-19, D-EDGE also started bouncing this page to a wholly
+      separate SSO login at login.d-edge.com, demanding a fresh
+      username/password login, even while ensure_logged_in's own
+      extranet.availpro.com probe reports the session as valid. Found by
+      inspecting a failed run's saved diagnostics (_dump_login_diagnostics):
+      the page landed on login.d-edge.com with a plain login form, not the
+      device-code page. _perform_login (shared with ensure_logged_in) handles
+      that form generically, so just re-run it here and retry.
+    """
     driver.get(PLANNING_URL)
     wait_for_page_load(driver)
     if "/Device" in driver.current_url:
         _wait_for_device_authorization(driver)
         driver.get(PLANNING_URL)
         wait_for_page_load(driver)
+
+    if "extranet.availpro.com" not in driver.current_url:
+        username = username or os.environ.get("DEDGE_USERNAME", "")
+        password = password or os.environ.get("DEDGE_PASSWORD", "")
+        log(driver, "Planning/Monthly bounced to a fresh D-EDGE login (session wasn't accepted here even "
+                     "though it was on the pricing-grid page) - logging in again...")
+        _perform_login(driver, username, password)
         if "/Device" in driver.current_url:
-            raise RuntimeError(f"Still on the device-verification page after waiting (at {driver.current_url})")
+            _wait_for_device_authorization(driver)
+        driver.get(PLANNING_URL)
+        wait_for_page_load(driver)
+
+    if "extranet.availpro.com" not in driver.current_url:
+        raise RuntimeError(f"Still not on Planning/Monthly after re-login (at {driver.current_url})")
     _ensure_all_rooms_selected(driver)
     _ensure_bar_rate_selected(driver)
 
@@ -240,7 +266,7 @@ def verify_session(username=None, password=None, user_data_dir=DEFAULT_PROFILE_D
     driver = setup_driver(user_data_dir)
     try:
         ensure_logged_in(driver, username, password)
-        _open_planning(driver)
+        _open_planning(driver, username, password)
     finally:
         driver.quit()
 
@@ -271,7 +297,7 @@ def scrape_cm_inventory(driver=None, start_date=None, days=100, username=None, p
         # The export endpoint relies on server-side session state (current hotel /
         # planning context) that only gets set by actually loading the Planning
         # page, not just by having a valid extranet cookie.
-        _open_planning(driver)
+        _open_planning(driver, username, password)
 
         start = datetime.strptime(start_date, "%Y-%m-%d") if start_date else datetime.now()
         end = start + timedelta(days=days)

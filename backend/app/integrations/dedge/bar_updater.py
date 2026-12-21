@@ -365,34 +365,15 @@ def _wait_for_device_authorization(driver, timeout=None):
     log(driver, "Device verified - trust is now stored in this Chrome profile for future runs")
 
 
-def ensure_logged_in(driver, username, password, timeout=30):
-    """Make sure we land on the extranet, logging in through D-EDGE if required.
-
-    Returns True when the extranet is reachable. If a one-time device
-    authorisation code is required (emailed, cannot be automated), this blocks
-    until someone enters it in the console UI (see _wait_for_device_authorization).
-    """
-    driver.get(APPLY_URL)
-    wait_for_page_load(driver)
-    time.sleep(1)
-    url = driver.current_url
-
-    if "extranet.availpro.com" in url and "/Device" not in url:
-        log(driver, "Existing D-EDGE session is valid - skipping login")
-        device_auth.mark_verified()
-        return True
-
-    if "/Device" in url:
-        _wait_for_device_authorization(driver)
-        driver.get(APPLY_URL)
-        wait_for_page_load(driver)
-        if "extranet.availpro.com" not in driver.current_url:
-            raise RuntimeError(f"Login did not reach the extranet (at {driver.current_url})")
-        log(driver, "Logged in to D-EDGE successfully")
-        device_auth.mark_verified()
-        return True
-
-    # We are on the login domain. Step 1: username.
+def _perform_login(driver, username, password, timeout=30):
+    """Fill and submit whatever D-EDGE username/password form is currently
+    showing. Generic on purpose: it's reused both for the legacy
+    extranet.availpro.com login form and the separate login.d-edge.com SSO
+    form that Planning/Monthly started bouncing to on 2026-12-19 (see
+    inventory_scraper.py's _open_planning) - both use the same plain
+    text-then-password shape, just different field ids/names, which is why
+    the selectors below fall back to generic input[type=...] matches rather
+    than a fixed id."""
     log(driver, "Logging in to D-EDGE...")
     user_field = _find_first(driver, [
         (By.ID, "Username"), (By.NAME, "Username"),
@@ -422,6 +403,37 @@ def ensure_logged_in(driver, username, password, timeout=30):
     _click_login_button(driver)
     wait_for_page_load(driver)
     time.sleep(2)
+
+
+def ensure_logged_in(driver, username, password, timeout=30):
+    """Make sure we land on the extranet, logging in through D-EDGE if required.
+
+    Returns True when the extranet is reachable. If a one-time device
+    authorisation code is required (emailed, cannot be automated), this blocks
+    until someone enters it in the console UI (see _wait_for_device_authorization).
+    """
+    driver.get(APPLY_URL)
+    wait_for_page_load(driver)
+    time.sleep(1)
+    url = driver.current_url
+
+    if "extranet.availpro.com" in url and "/Device" not in url:
+        log(driver, "Existing D-EDGE session is valid - skipping login")
+        device_auth.mark_verified()
+        return True
+
+    if "/Device" in url:
+        _wait_for_device_authorization(driver)
+        driver.get(APPLY_URL)
+        wait_for_page_load(driver)
+        if "extranet.availpro.com" not in driver.current_url:
+            raise RuntimeError(f"Login did not reach the extranet (at {driver.current_url})")
+        log(driver, "Logged in to D-EDGE successfully")
+        device_auth.mark_verified()
+        return True
+
+    # We are on the login domain.
+    _perform_login(driver, username, password, timeout)
 
     if "/Device" in driver.current_url:
         _wait_for_device_authorization(driver)
