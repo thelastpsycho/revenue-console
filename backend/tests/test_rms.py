@@ -330,6 +330,74 @@ def test_scheduled_sync_waits_for_backfill_then_runs_weekly_and_daily():
     assert be.due_scheduled_kind(at) is None
 
 
+def _record_run(kind, started_local, error=None):
+    """Adds a finished sync_runs row; started_local is naive Asia/Makassar time."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    started = started_local.replace(tzinfo=ZoneInfo("Asia/Makassar")).astimezone(timezone.utc)
+    with be._db() as conn:
+        conn.execute("INSERT INTO sync_runs (kind, started_at, finished_at, error) VALUES (?, ?, ?, ?)",
+                     (kind, started.isoformat(), started.isoformat(), error))
+
+
+def test_scheduled_sync_backs_off_after_failures():
+    with be._db() as conn:
+        be._set_meta(conn, "backfillFrom", "2023-10-11")
+    _record_run("weekly", datetime(2026, 10, 11, 5, 30), error="SSLError: EOF occurred")
+    assert be.due_scheduled_kind(datetime(2026, 10, 11, 5, 40)) is None  # inside the 15-minute wait
+    assert be.due_scheduled_kind(datetime(2026, 10, 11, 5, 46)) == "weekly"
+    _record_run("weekly", datetime(2026, 10, 11, 5, 46), error="SSLError: EOF occurred")
+    assert be.due_scheduled_kind(datetime(2026, 10, 11, 6, 10)) is None  # second wait is 30 minutes
+    assert be.due_scheduled_kind(datetime(2026, 10, 11, 6, 17)) == "weekly"
+
+
+def test_scheduled_sync_gives_up_for_the_day_after_four_failures():
+    with be._db() as conn:
+        be._set_meta(conn, "backfillFrom", "2023-10-11")
+    for hour in (5, 6, 7, 8):
+        _record_run("weekly", datetime(2026, 10, 11, hour, 31), error="ConnectionError: reset")
+    assert be.due_scheduled_kind(datetime(2026, 10, 11, 23, 0)) is None
+    assert be.due_scheduled_kind(datetime(2026, 10, 12, 6, 0)) == "weekly"  # fresh day, fresh budget
+
+
+def test_scheduled_sync_stops_on_login_rejection_until_a_success():
+    with be._db() as conn:
+        be._set_meta(conn, "backfillFrom", "2023-10-11")
+    _record_run("weekly", datetime(2026, 10, 10, 5, 30), error="PMS login failed - check username/password")
+    assert be.due_scheduled_kind(datetime(2026, 10, 12, 6, 0)) is None  # never retries a bad password
+    _record_run("daily", datetime(2026, 10, 12, 9, 0))  # e.g. a manual run after fixing it
+    assert be.due_scheduled_kind(datetime(2026, 10, 12, 9, 30)) == "weekly"
+
+
+def test_window_fetch_retries_dropped_connections_on_the_same_session(monkeypatch):
+    calls, sleeps = [], []
+    monkeypatch.setattr(be, "_sleep", sleeps.append)
+
+    def flaky(client, mode, start, end):
+        calls.append(mode)
+        if len(calls) < 3:
+            raise OSError("SSL: UNEXPECTED_EOF_WHILE_READING")
+        return ["row"]
+
+    monkeypatch.setattr(be, "fetch_window", flaky)
+    assert be._fetch_window_with_retry(object(), "ARRIVAL_DATE", None, None) == ["row"]
+    assert len(calls) == 3 and sleeps == list(be.WINDOW_RETRY_DELAYS)
+
+
+def test_window_fetch_does_not_retry_pms_errors(monkeypatch):
+    calls = []
+    monkeypatch.setattr(be, "_sleep", lambda s: None)
+
+    def rejected(*a):
+        calls.append(1)
+        raise be.PMSApiError("PMS API failed (500)")
+
+    monkeypatch.setattr(be, "fetch_window", rejected)
+    with pytest.raises(be.PMSApiError):
+        be._fetch_window_with_retry(object(), "ARRIVAL_DATE", None, None)
+    assert calls == [1]
+
+
 class FakeClient:
     hotel_id, user_id = 103, "TEST"
 
