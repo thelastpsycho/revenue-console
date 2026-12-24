@@ -45,6 +45,9 @@ class FakeBackend:
         if path == "/api/rms/occupancy":
             return httpx.Response(200, json={"status": "success", "rows": self.occupancy_rows,
                                              "echo": dict(request.url.params), "pending": False})
+        if path == "/api/rms/what-changed":
+            return httpx.Response(200, json={"status": "success", "summary": ["No change"],
+                                             "echo": dict(request.url.params)})
         if path == "/api/rms/briefing":
             return httpx.Response(200, json={"status": "success", "today": "2026-10-23", "periods": [],
                                              "caller": request.headers.get("Authorization")})
@@ -140,6 +143,16 @@ async def test_get_occupancy_asks_the_backend_to_wait_for_the_pms():
         data = payload(await c.call_tool("get_occupancy", {"start": "2026-12-26", "end": "2026-12-26"}))
     assert data["rows"][0]["roomsSold"] == 450
     assert data["echo"] == {"start": "2026-12-26", "end": "2026-12-26", "wait": str(server.OCCUPANCY_WAIT_SECONDS)}
+
+
+@pytest.mark.anyio
+async def test_what_changed_forwards_the_window():
+    backend, mcp = make()
+    async with Client(mcp) as c:
+        default = payload(await c.call_tool("get_what_changed", {}))
+        week = payload(await c.call_tool("get_what_changed", {"since": "2027-01-03", "months": 3}))
+    assert default["echo"] == {"days": "1", "months": "6"}
+    assert week["echo"]["since"] == "2027-01-03" and week["echo"]["months"] == "3"
 
 
 def test_instructions_make_pms_occupancy_the_rule():

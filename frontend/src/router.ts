@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useAuthStore } from "./stores/auth";
+const RmsWhatChangedView = () => import("./views/RmsWhatChangedView.vue");
 const DashboardView = () => import("./views/DashboardView.vue");
 const InventoryCollectionView = () =>
   import("./views/InventoryCollectionView.vue");
@@ -261,6 +262,16 @@ const router = createRouter({
         title: "Online Segment",
         description:
           "Source mix, pace, booking behaviour and direct vs OTA demand for the Online market segment.",
+        permission: "view_rms",
+      },
+    },
+    {
+      path: "/rms/what-changed",
+      name: "rms-what-changed",
+      component: RmsWhatChangedView,
+      meta: {
+        title: "What Changed",
+        description: "Why the numbers on the books moved: new, cancelled and changed bookings by stay month and driver.",
         permission: "view_rms",
       },
     },

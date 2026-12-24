@@ -25,6 +25,8 @@
       </router-link>
     </header>
 
+    <WhatChangedCard />
+
     <DailyRevenueBriefing />
 
     <!-- Live status -->
@@ -232,6 +234,7 @@ import {
 } from "@heroicons/vue/24/outline";
 import axios from "../plugins/axios";
 import DailyRevenueBriefing from "../components/DailyRevenueBriefing.vue";
+import WhatChangedCard from "../components/WhatChangedCard.vue";
 import { timestamp } from "../utils/rms";
 import {
   scheduleTone,

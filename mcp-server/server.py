@@ -417,6 +417,21 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_what_changed(ctx: Context, days: int = 1, since: str | None = None,
+                               months: int = 6) -> dict[str, Any]:
+        """Why the numbers on the books moved: compares every reservation as of `since`
+        (YYYY-MM-DD) or `days` ago (default 1 = since yesterday's sync, max 31) against today,
+        for stay dates from the start of this month, `months` calendar months in all (default 6, max 12).
+        Splits the net room-night and GROSS IDR room-revenue change into new bookings,
+        cancellations and modifications, per stay-month and in total, with top drivers by
+        channel, market, company and group/FIT, the biggest single movements (reservation ids,
+        no guest data), ADR on the books before/after, and ready-made plain-English `summary`
+        lines. Room-nights are confirmed bookings, NOT occupancy - use get_occupancy for that.
+        Use this for "what changed overnight?" / "why did February move this week?"."""
+        return await client.get("/api/rms/what-changed", {"days": days, "since": since, "months": months},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))
