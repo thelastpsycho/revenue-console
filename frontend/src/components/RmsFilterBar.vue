@@ -20,9 +20,37 @@
             <button
               type="button"
               class="btn-flat px-2 py-1 text-xs"
+              @click="thisWeek"
+            >
+              This week
+            </button>
+            <button
+              type="button"
+              class="btn-flat px-2 py-1 text-xs"
               @click="thisMonth"
             >
               This month
+            </button>
+            <button
+              type="button"
+              class="btn-flat px-2 py-1 text-xs"
+              @click="thisYear"
+            >
+              This year
+            </button>
+            <button
+              type="button"
+              class="btn-flat px-2 py-1 text-xs"
+              @click="monthToDate"
+            >
+              Month to date
+            </button>
+            <button
+              type="button"
+              class="btn-flat px-2 py-1 text-xs"
+              @click="yearToDate"
+            >
+              Year to date
             </button>
             <button
               type="button"
@@ -336,17 +364,40 @@ function applyDatePreset(months: number) {
   props.filters.end = end.toISOString().slice(0, 10);
   dateMenuOpen.value = false;
 }
-function thisMonth() {
-  const t = props.today;
-  props.filters.start = `${t.slice(0, 7)}-01`;
-  props.filters.end = addDays(
-    new Date(Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 1))
-      .toISOString()
-      .slice(0, 10),
-    -1,
-  );
+function setRangeAndSubmit(start: string, end: string) {
+  props.filters.start = start;
+  props.filters.end = end;
   dateMenuOpen.value = false;
   emit("submit");
+}
+function thisMonth() {
+  const t = props.today;
+  setRangeAndSubmit(
+    `${t.slice(0, 7)}-01`,
+    addDays(
+      new Date(Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 1))
+        .toISOString()
+        .slice(0, 10),
+      -1,
+    ),
+  );
+}
+// Week runs Monday to Sunday.
+function thisWeek() {
+  const t = props.today;
+  const dow = new Date(`${t}T00:00:00Z`).getUTCDay(); // 0 = Sunday
+  const start = addDays(t, -((dow + 6) % 7));
+  setRangeAndSubmit(start, addDays(start, 6));
+}
+function thisYear() {
+  const y = props.today.slice(0, 4);
+  setRangeAndSubmit(`${y}-01-01`, `${y}-12-31`);
+}
+function monthToDate() {
+  setRangeAndSubmit(`${props.today.slice(0, 7)}-01`, props.today);
+}
+function yearToDate() {
+  setRangeAndSubmit(`${props.today.slice(0, 4)}-01-01`, props.today);
 }
 onMounted(() => document.addEventListener("mousedown", onDateMenuClickOutside));
 onBeforeUnmount(() =>
