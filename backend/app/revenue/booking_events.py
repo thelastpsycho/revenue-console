@@ -383,6 +383,27 @@ def fetch_window(client, mode, start, end):
     })
 
 
+# The daily sync runs every morning, so no success for longer than this means
+# at least one scheduled sync has been missed.
+SYNC_ALERT_STALE_HOURS = 26
+
+
+def sync_alert(runs, last_successful_sync, now=None):
+    """What the dashboard should warn about, or None when the sync is healthy.
+    runs: sync_runs rows, newest first. Only scheduled kinds (daily/weekly)
+    count as failures; an unfinished run is skipped."""
+    now = now or datetime.now(timezone.utc)
+    latest = next((r for r in runs if r["kind"] in ("daily", "weekly") and r["finished_at"]), None)
+    if latest is not None and latest["error"]:
+        return {"reason": "failed", "kind": latest["kind"], "error": latest["error"],
+                "failedAt": latest["finished_at"], "lastSuccessfulSync": last_successful_sync}
+    if (not last_successful_sync or (now - datetime.fromisoformat(last_successful_sync)).total_seconds()
+            > SYNC_ALERT_STALE_HOURS * 3600):
+        return {"reason": "stale", "kind": None, "error": None, "failedAt": None,
+                "lastSuccessfulSync": last_successful_sync}
+    return None
+
+
 def status():
     with _sync_lock:
         snapshot = dict(_status)
@@ -407,6 +428,7 @@ def status():
         "lastWeekly": meta["lastWeekly"],
         "lastBackfill": meta["lastBackfill"],
         "runs": [dict(r) for r in runs],
+        "alert": sync_alert(runs, meta["lastSuccessfulSync"]),
     }
 
 
