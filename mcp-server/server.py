@@ -417,6 +417,21 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_segment_analysis(ctx: Context, start: str | None = None, end: str | None = None,
+                                   comparison: str = "weekday") -> dict[str, Any]:
+        """Market segment x month (corporate, government, wholesale, online, MICE...): room-nights,
+        ADR and GROSS room revenue (IDR) on the books, vs same time last year (stly), vs how last
+        year finished (lyFinal) and vs the segment budget, with each month's biggest drag and gain
+        vs last year and vs budget - use it to say which segment is pulling a month down.
+        start/end YYYY-MM-DD (default: this month + ~5 months, max 366 days); comparison weekday
+        (default, same weekday last year) or calendar. Respect each month's stlyQuality /
+        lyFinalQuality flags (estimated or unavailable comparisons must be said so). Occupancy is
+        NOT in this tool - use get_occupancy for that."""
+        _check_range(start, end)
+        return await client.get("/api/rms/segments/monthly", {"start": start, "end": end, "comparison": comparison},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))

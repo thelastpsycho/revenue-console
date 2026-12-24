@@ -368,3 +368,22 @@ def channel_mix():
 def daily_briefing():
     from ..revenue.revenue_briefing import briefing
     return jsonify({'status': 'success', **briefing()})
+
+
+@bp.route('/api/rms/segments/monthly', methods=['GET'])
+def segment_analysis():
+    """Market segment x month: on the books vs STLY, LY final and segment
+    budget, with each month's biggest drag/gain (rms_reports.segment_by_month)."""
+    from ..revenue.rms_reports import segment_by_month
+    try:
+        today = booking_events._today()
+        start = _date_arg('start', today.replace(day=1))
+        end = _date_arg('end', start + timedelta(days=150))
+        if end < start or (end - start).days >= MAX_PACE_DAYS:
+            raise ValueError('Choose a valid range of at most 366 days')
+        comparison = request.args.get('comparison', 'weekday')
+        result = segment_by_month(start.isoformat(), end.isoformat(), comparison=comparison,
+                                  comparison_start=request.args.get('comparisonStart') or None)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 400)
+    return jsonify({'status': 'success', **result})
