@@ -273,6 +273,7 @@
       <div class="space-y-4">
         <DedgeSessionCard />
         <BarHoldDatesCard />
+        <AllotmentHoldDatesCard />
       </div>
     </div>
 
@@ -460,6 +461,7 @@ import PageHeader from '../components/PageHeader.vue'
 import PipelineScheduleCard, { type ScheduleRunConfig } from '../components/PipelineScheduleCard.vue'
 import DedgeSessionCard from '../components/DedgeSessionCard.vue'
 import BarHoldDatesCard from '../components/BarHoldDatesCard.vue'
+import AllotmentHoldDatesCard from '../components/AllotmentHoldDatesCard.vue'
 import { useDedgeAuth } from '../composables/useDedgeAuth'
 import { usePipelineStream, type PipelineStepDef } from '../composables/usePipelineStream'
 import { todayLocalDateString } from '../utils/date'

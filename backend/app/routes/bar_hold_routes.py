@@ -3,9 +3,10 @@ leaves alone on D-EDGE until the hold is removed."""
 
 import os
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
 from ..accounts.permissions import require_permission
+from ..infrastructure import change_log
 from ..infrastructure.paths import get_data_path
 from ..integrations.dedge import bar_holds
 
@@ -34,6 +35,10 @@ def add_bar_hold():
         return jsonify({"status": "error", "message": str(exc)}), 400
     except (OSError, ValueError) as exc:
         return jsonify({"status": "error", "message": f"Could not save the hold: {exc}"}), 500
+    change_log.record("bar_hold", "add", f"BAR hold added for {', '.join(hold['rooms'])}",
+                      room=",".join(hold["rooms"]), start=hold["start"], end=hold["end"],
+                      source="bar_holds", actor=(getattr(g, "current_user", None) or {}).get("username"),
+                      details={"note": hold["note"], "id": hold["id"]})
     return jsonify({"status": "success", "hold": hold})
 
 
@@ -46,4 +51,6 @@ def remove_bar_hold(hold_id):
         return jsonify({"status": "error", "message": f"Could not remove the hold: {exc}"}), 500
     if not removed:
         return jsonify({"status": "error", "message": "Hold not found"}), 404
+    change_log.record("bar_hold", "remove", "BAR hold removed", source="bar_holds",
+                      actor=(getattr(g, "current_user", None) or {}).get("username"), details={"id": hold_id})
     return jsonify({"status": "success"})

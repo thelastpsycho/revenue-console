@@ -15,6 +15,7 @@ const FastApiPipelineView = () => import("./views/FastApiPipelineView.vue");
 const FastPipelineHistoryView = () =>
   import("./views/FastPipelineHistoryView.vue");
 const StopSaleView = () => import("./views/StopSaleView.vue");
+const ChangeLogView = () => import("./views/ChangeLogView.vue");
 const RmsView = () => import("./views/RmsView.vue");
 const RmsOnlineView = () => import("./views/RmsOnlineView.vue");
 const RmsPickupView = () => import("./views/RmsPickupView.vue");
@@ -177,6 +178,16 @@ const router = createRouter({
         title: "Fast Pipeline History",
         description: "Every Fast API Pipeline run, persisted so past logs survive.",
         permission: "run_pipeline",
+      },
+    },
+    {
+      path: "/change-log",
+      name: "change-log",
+      component: ChangeLogView,
+      meta: {
+        title: "Change Log",
+        description: "Every BAR and allotment change the console pushed, and every hold added or removed.",
+        permission: "view_change_log",
       },
     },
     {
