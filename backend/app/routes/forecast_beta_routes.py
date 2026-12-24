@@ -9,7 +9,7 @@ from datetime import timedelta
 from flask import Blueprint, jsonify, request
 
 from ..accounts.permissions import require_permission
-from ..forecast_beta import bar_history, comp_rates, price_sensitivity, service, shadow_bar
+from ..forecast_beta import bar_history, comp_rates, price_sensitivity, rate_elasticity, service, shadow_bar
 from ..revenue import booking_events as be
 
 bp = Blueprint('forecast_beta', __name__)
@@ -235,3 +235,30 @@ def recommended_bar_route():
     if not room_type or not stay_date:
         return _error("roomType and stayDate are required")
     return jsonify({"status": "success", **price_sensitivity.recommended_bar(stay_date, room_type)})
+
+
+# Rate what-if - LEARNING ONLY. Read-only; the daily capture runs from the
+# scheduler tick, never from a request.
+@bp.route('/api/forecast-beta/rate-elasticity', methods=['GET'])
+@require_permission('view_forecast_beta')
+def rate_elasticity_route():
+    try:
+        room_type = _room_type(request.args)
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify({"status": "success", **rate_elasticity.status(room_type)})
+
+
+@bp.route('/api/forecast-beta/rate-elasticity/what-if', methods=['GET'])
+@require_permission('view_forecast_beta')
+def rate_elasticity_what_if_route():
+    args = request.args
+    start, end = args.get("start"), args.get("end")
+    room_type, target = args.get("roomType"), args.get("targetBar")
+    if not (start and end and room_type and target):
+        return _error("start, end, roomType and targetBar are required")
+    try:
+        result = rate_elasticity.what_if(start, end, room_type, target)
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify({"status": "success", **result})

@@ -342,6 +342,8 @@
         </span>
       </div>
     </div>
+
+    <RateWhatIfLearningCard />
   </div>
 
   <!-- How it works -->
@@ -520,6 +522,19 @@
           </section>
 
           <section>
+            <h3 class="mb-1 font-semibold text-slate-900">Rate what-if (learning)</h3>
+            <p class="text-slate-600">
+              Learning only - nothing here is used for pricing. Once a day it records the BAR level of every future
+              night, and every time a level changes it notes the stay date, room type, lead time, weekday, season
+              and the level before and after (pushed moves already in the pipeline logs are counted too). Seven days
+              later it compares the pickup on that night with similar nights whose BAR didn't change over the same
+              week (same weekday, season, lead-time group, within four weeks). Each season/lead-time cell needs at
+              least 20 such changes before it shows a number, and the what-if only answers for nights whose cell
+              has enough. Expect about 3-4 months before the table fills in.
+            </p>
+          </section>
+
+          <section>
             <h3 class="mb-1 font-semibold text-slate-900">The three buttons</h3>
             <p class="text-slate-600">
               <strong>Parse BAR history</strong> reads the Fast Pipeline's own run logs line by line and pulls out
@@ -542,6 +557,7 @@ import { QuestionMarkCircleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import axios from '../plugins/axios'
 import PageHeader from '../components/PageHeader.vue'
 import RmsSkeleton from '../components/RmsSkeleton.vue'
+import RateWhatIfLearningCard from '../components/RateWhatIfLearningCard.vue'
 
 function localIsoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
