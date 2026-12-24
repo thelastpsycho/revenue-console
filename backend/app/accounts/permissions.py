@@ -32,6 +32,8 @@ PERMISSIONS = [
      "description": "Push calculated BAR price levels into D-EDGE."},
     {"key": "manage_bar_holds", "label": "Manage BAR holds", "group": "BAR pricing",
      "description": "Add or remove dates a BAR update must leave alone."},
+    {"key": "record_upsell_outcomes", "label": "Record upgrade sales", "group": "RMS",
+     "description": "Mark front-office upgrade offers as sold (with price) or declined on the Upsell spotter page."},
     {"key": "run_pipeline", "label": "Run automation pipeline", "group": "Pipeline",
      "description": "Start and stop the end-to-end automation pipeline."},
     {"key": "manage_pipeline_schedule", "label": "Manage pipeline schedule", "group": "Pipeline",

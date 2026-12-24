@@ -417,6 +417,34 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_upsell_opportunities(ctx: Context, days: int = 7, price_share_pct: float = 50,
+                                       full_at_pct: float = 85, target_max_fill_pct: float = 85) -> dict[str, Any]:
+        """Paid room-upgrade opportunities for the next `days` nights (1-30), from the console's
+        per-room-type inventory: where a lower category is at least full_at_pct full and a higher
+        category on its upgrade ladder has rooms to spare (kept at most target_max_fill_pct full),
+        it lists per night and path the rooms that can be upsold, the BAR rate gap, a suggested
+        upgrade price (price_share_pct of the gap) and potential extra revenue, plus the bookings
+        arriving in the constrained category as upgrade targets (reservation id, dates, room type,
+        channel - no guest data). The freed lower-category room's resale value isn't counted."""
+        return await client.get("/api/rms/upsell", {"days": days, "share": price_share_pct, "fullAt": full_at_pct,
+                                                    "targetMaxFill": target_max_fill_pct},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_upgrade_arrivals(ctx: Context, date: str | None = None, asking_share_pct: float = 50,
+                                   floor_share_pct: float = 30) -> dict[str, Any]:
+        """The front-office upgrade list for arrivals on `date` (YYYY-MM-DD, default today): each
+        arrival booked in a nearly-full room type with a higher category free for its whole stay,
+        ranked by an upsell potential score (stay length, entry category, channel, lead time - the
+        cache has no guest notes, so occasions can't be detected), with the room to offer, an
+        asking price and a floor price per night and in total (shares of the BAR gap), and any
+        recorded outcome (sold with price / declined), plus sold count and revenue. Group blocks
+        are left out. No guest data."""
+        return await client.get("/api/rms/upsell/arrivals", {"date": date, "asking": asking_share_pct,
+                                                            "floor": floor_share_pct},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))
