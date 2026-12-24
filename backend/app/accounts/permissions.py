@@ -36,6 +36,8 @@ PERMISSIONS = [
      "description": "Start and stop the end-to-end automation pipeline."},
     {"key": "manage_pipeline_schedule", "label": "Manage pipeline schedule", "group": "Pipeline",
      "description": "Edit the Fast API Pipeline's automated schedule."},
+    {"key": "manage_events", "label": "Manage events calendar", "group": "Settings",
+     "description": "Add, edit or delete the informational event tags shown on pace and the forecast."},
     {"key": "manage_season_calendar", "label": "Manage season calendar", "group": "Settings",
      "description": "Edit the named date ranges that set the yield engine's season tier."},
     {"key": "manage_allotment_rules", "label": "Manage allotment rules", "group": "Settings",

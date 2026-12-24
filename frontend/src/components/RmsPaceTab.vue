@@ -100,6 +100,7 @@
             <button class="row-link" @click="$emit('openDay', r.date)">
               {{ dayLabel(r.date) }}
             </button>
+            <EventTags :events="eventsByDate[r.date]" />
             <span
               v-if="estimated(r)"
               class="ml-1 text-[11px] font-semibold text-amber-700"
@@ -130,6 +131,8 @@
   </RmsCard>
 </template>
 <script setup lang="ts">
+import EventTags from "./EventTags.vue";
+import { useEventsByDate } from "../composables/useEventsByDate";
 import { computed, ref } from "vue";
 import { Chart } from "vue-chartjs";
 import type { ChartOptions, ChartTypeRegistry } from "chart.js";
@@ -174,6 +177,7 @@ const props = defineProps<{
   pickupDays: number;
   compareWithBudget: boolean;
 }>();
+const eventsByDate = useEventsByDate(computed(() => props.rows.map((r) => r.date)));
 defineEmits<{ openDay: [date: string] }>();
 const chartView = defineModel<string>("chartView", { required: true });
 const behindOnly = ref(false);

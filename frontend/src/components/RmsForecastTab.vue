@@ -33,6 +33,7 @@
         <tr v-for="r in hotelBuckets" :key="r.date">
           <td class="whitespace-nowrap font-semibold text-slate-900">
             {{ rowLabel(r) }}
+            <EventTags v-if="hotelView === 'daily'" :events="eventsByDate[r.date]" />
           </td>
           <td class="num">{{ percent(r.occupancy) }}</td>
           <td class="num">{{ num(r.roomsSold) }} / {{ num(r.roomCount) }}</td>
@@ -93,6 +94,8 @@
   </RmsCard>
 </template>
 <script setup lang="ts">
+import EventTags from "./EventTags.vue";
+import { useEventsByDate } from "../composables/useEventsByDate";
 import { computed, ref } from "vue";
 import RmsCard from "./RmsCard.vue";
 import {
@@ -112,6 +115,7 @@ const props = defineProps<{
   forecastBusy: boolean;
   segmentTotals: { market: string; rooms: number; revenue: number }[];
 }>();
+const eventsByDate = useEventsByDate(computed(() => (props.forecast?.hotel ?? []).map((r) => r.date)));
 const totalRooms = computed(() =>
   props.segmentTotals.reduce((s, r) => s + r.rooms, 0),
 );
