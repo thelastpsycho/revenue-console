@@ -181,6 +181,8 @@
       </div>
     </section>
 
+    <CancellationOutlookCard />
+
     <!-- Reports and tools -->
     <section class="mt-10">
       <h2 class="text-xs font-medium uppercase tracking-widest text-slate-400">
@@ -232,6 +234,7 @@ import {
 } from "@heroicons/vue/24/outline";
 import axios from "../plugins/axios";
 import DailyRevenueBriefing from "../components/DailyRevenueBriefing.vue";
+import CancellationOutlookCard from "../components/CancellationOutlookCard.vue";
 import { timestamp } from "../utils/rms";
 import {
   scheduleTone,

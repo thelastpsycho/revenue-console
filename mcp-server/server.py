@@ -417,6 +417,23 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_cancellations(ctx: Context, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+        """Cancellation history for reservations ARRIVING start..end (YYYY-MM-DD; default the last
+        365 days, so outcomes are final): cancellation rate by bookings and room-nights, by channel,
+        lead time (booked how far ahead), FIT vs group and market, median days before arrival that
+        bookings cancel, and no-shows (counted separately, not as cancellations)."""
+        return await client.get("/api/rms/cancellations", {"start": start, "end": end},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_cancellation_outlook(ctx: Context, days: int = 30) -> dict[str, Any]:
+        """Expected cancellations among bookings currently on the books for the next `days` nights
+        (max 180): room-nights expected to cancel in total, by channel and per night. Each booking
+        gets the historical chance that a booking from the same channel, still active at the same
+        lead time, went on to cancel - an estimate, so present it as expected, not certain."""
+        return await client.get("/api/rms/cancellations/outlook", {"days": days}, auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))
