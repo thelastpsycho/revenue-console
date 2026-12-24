@@ -417,6 +417,19 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_stay_control_suggestions(ctx: Context, start: str | None = None,
+                                           end: str | None = None) -> dict[str, Any]:
+        """Suggested stay restrictions per night (default the next 90 days, max 180):
+        "min_stay" (Min 2: a busy night next to a soft one), "cta" (closed to arrival:
+        middle of a sell-out run) and "ctd" (closed to departure: a soft night right
+        after a peak one), each with a plain reason and the PMS occupancy behind it.
+        Suggestions only - the console doesn't apply them; the operator does in the
+        channel manager. Say so when presenting them."""
+        _check_range(start, end)
+        return await client.get("/api/rms/stay-controls", {"start": start, "end": end},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))

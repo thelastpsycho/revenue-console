@@ -8,7 +8,7 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, rms_forecast, rms_online, rms_workspace
+from ..revenue import booking_events, rms_forecast, stay_controls, rms_online, rms_workspace
 
 bp = Blueprint('rms', __name__)
 
@@ -368,3 +368,16 @@ def channel_mix():
 def daily_briefing():
     from ..revenue.revenue_briefing import briefing
     return jsonify({'status': 'success', **briefing()})
+
+
+@bp.route('/api/rms/stay-controls', methods=['GET'])
+def stay_control_suggestions():
+    """Suggested min stay / CTA / CTD per night (revenue/stay_controls.py).
+    Suggestions only - nothing is pushed to the channel manager."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = stay_controls.suggest(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
