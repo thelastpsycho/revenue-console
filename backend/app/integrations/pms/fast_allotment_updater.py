@@ -36,6 +36,8 @@ import requests
 
 from ...inventory.allocation_repository import load_allocation_rows
 from ...inventory.cm_repository import load_cm_current_values
+from ...inventory import allotment_holds
+from ...infrastructure import change_log
 from .api_client import PMSApiClient, PMSApiError
 
 FULL_ROOM_TYPE_CONFIG = {
@@ -173,11 +175,15 @@ def _build_date_ranges(date_inventory):
     return kept_runs, skipped_run_count
 
 
-def build_jobs_for_room_type(room_type_key, rows, cm_values, max_dates=None, skip_unchanged=True):
+def build_jobs_for_room_type(room_type_key, rows, cm_values, max_dates=None, skip_unchanged=True, held=None):
     """Build the flat list of (date range, room type) jobs for one room type
-    from already-loaded allocation rows. Returns (jobs, skipped_run_count)."""
+    from already-loaded allocation rows. Returns (jobs, skipped_run_count).
+
+    held: allotment_holds.held_dates_by_type() - dates on hold are skipped
+    the same way unchanged dates are (never bridged into a pushed range)."""
     config = FULL_ROOM_TYPE_CONFIG[room_type_key]
     cm_column = config.get('cm_column')
+    held_days = (held or {}).get(config['checkbox_value'], set())
 
     date_inventory = []
     for row in rows:
@@ -190,7 +196,7 @@ def build_jobs_for_room_type(room_type_key, rows, cm_values, max_dates=None, ski
         date_inventory.append({
             'date': date_obj.strftime('%Y/%m/%d'),
             'inventory': inventory,
-            'skip': is_unchanged,
+            'skip': is_unchanged or row['Date'] in held_days,
         })
     if max_dates:
         date_inventory = date_inventory[:max_dates]
@@ -220,17 +226,35 @@ def build_full_plan(room_types=None, max_dates=None, skip_unchanged=True):
 
     keys = [k for k in (room_types or FULL_ROOM_TYPE_CONFIG.keys()) if k in FULL_ROOM_TYPE_CONFIG]
 
-    plan = {'jobs': [], 'skipped_ranges': 0, 'by_room_type': {}}
+    held = allotment_holds.held_dates_by_type()
+
+    plan = {'jobs': [], 'skipped_ranges': 0, 'by_room_type': {},
+            'held_dates': sum(len(v) for v in held.values())}
     for key in keys:
-        jobs, skipped = build_jobs_for_room_type(key, rows, cm_values, max_dates=max_dates, skip_unchanged=skip_unchanged)
+        jobs, skipped = build_jobs_for_room_type(key, rows, cm_values, max_dates=max_dates,
+                                                 skip_unchanged=skip_unchanged, held=held)
         plan['jobs'].extend(jobs)
         plan['skipped_ranges'] += skipped
         plan['by_room_type'][key] = {'label': FULL_ROOM_TYPE_CONFIG[key]['label'], 'job_count': len(jobs)}
     return plan
 
 
+def _log_allotment_change(result, source):
+    job = result['job']
+    rooms = job['number_of_rooms']
+    closed = rooms <= 0
+    change_log.record(
+        "allotment", "push",
+        f"{job['label']} online allotment {'closed' if closed else f'set to {rooms}'}"
+        + ("" if result['success'] else f" - FAILED: {result.get('error')}"),
+        room=job['checkbox_value'], start=job['start_date'], end=job['end_date'],
+        value=rooms, source=source, success=bool(result['success']),
+        details={"remark": result['payload'].get('Remark'), "attempts": result.get('attempts')},
+    )
+
+
 def push_jobs_concurrent(jobs, company_id=1001, dry_run=True, max_workers=4, username=None, password=None,
-                          on_result=None, on_retry=None, max_retries=2, retry_delay=3.0):
+                          on_result=None, on_retry=None, max_retries=2, retry_delay=3.0, source="pipeline"):
     """Fire one PMS login, then push every job concurrently (bounded by
     max_workers). dry_run=True builds every payload without sending it.
 
@@ -323,6 +347,8 @@ def push_jobs_concurrent(jobs, company_id=1001, dry_run=True, max_workers=4, use
             is_final = r['success'] or dry_run or attempt >= max_attempts
             if is_final:
                 results.append(r)
+                if not dry_run:
+                    _log_allotment_change(r, source)
                 if on_result:
                     on_result(r)
             else:

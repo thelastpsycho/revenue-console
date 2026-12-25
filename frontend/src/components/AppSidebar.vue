@@ -209,6 +209,7 @@ import {
   ArrowRightOnRectangleIcon,
   SparklesIcon,
   UserGroupIcon,
+  ClipboardDocumentListIcon,
 } from "@heroicons/vue/24/outline";
 
 defineProps<{ open: boolean }>();
@@ -269,6 +270,7 @@ const navigationAreas: NavArea[] = [
       { name: "Inventory tables", href: "/data?tab=combined", icon: TableCellsIcon, shortcut: "g i", permission: "view_data" },
       { name: "Automation", href: "/fast-api-pipeline", icon: BoltIcon, permission: "run_pipeline" },
       { name: "Run history", href: "/fast-pipeline-history", icon: ClockIcon, permission: "run_pipeline" },
+      { name: "Change log", href: "/change-log", icon: ClipboardDocumentListIcon, permission: "view_change_log" },
       { name: "Stop sale", href: "/stop-sale", icon: EnvelopeIcon, permission: "manage_stop_sale" },
       { name: "BAR", href: "/bar-calculator", icon: ReceiptPercentIcon, permission: "push_dedge_bar" },
       { name: "Promotions", href: "/promotions", icon: TagIcon, permission: "view_promotions" },
