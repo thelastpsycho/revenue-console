@@ -8,7 +8,7 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, group_simulator, rms_forecast, rms_online, rms_workspace
+from ..revenue import booking_events, cancellations, group_simulator, rms_forecast, rms_online, rms_workspace
 
 bp = Blueprint('rms', __name__)
 
@@ -368,6 +368,29 @@ def channel_mix():
 def daily_briefing():
     from ..revenue.revenue_briefing import briefing
     return jsonify({'status': 'success', **briefing()})
+
+
+@bp.route('/api/rms/cancellations', methods=['GET'])
+def cancellation_history():
+    """How often bookings cancel, by channel / lead time / segment / market,
+    for reservations arriving in start..end (default: the last 365 days)."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = cancellations.history(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/cancellations/outlook', methods=['GET'])
+def cancellation_outlook():
+    """Expected cancellations among bookings on the books for the next `days` nights (default 30)."""
+    try:
+        days = int(request.args.get("days", cancellations.DEFAULT_OUTLOOK_DAYS))
+    except ValueError:
+        return _error("days must be a number", 400)
+    return jsonify({"status": "success", **cancellations.outlook(days)})
 
 
 @bp.route('/api/rms/group-simulation', methods=['GET'])

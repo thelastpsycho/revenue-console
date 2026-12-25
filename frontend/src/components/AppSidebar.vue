@@ -208,6 +208,7 @@ import {
   KeyIcon,
   ArrowRightOnRectangleIcon,
   SparklesIcon,
+  XCircleIcon,
   UserGroupIcon,
   ClipboardDocumentListIcon,
 } from "@heroicons/vue/24/outline";
@@ -258,6 +259,7 @@ const navigationAreas: NavArea[] = [
       { name: "RMS", href: "/rms", icon: PresentationChartLineIcon, permission: "view_rms" },
       { name: "Online segment", href: "/rms/online", icon: ChartBarIcon, permission: "view_rms" },
       { name: "Pickup by month", href: "/rms/pick-up", icon: ArrowTrendingUpIcon, permission: "view_rms" },
+      { name: "Cancellations", href: "/rms/cancellations", icon: XCircleIcon, permission: "view_rms" },
       { name: "Company analytics", href: "/rms/company-analytics", icon: BuildingOffice2Icon, permission: "view_rms" },
       { name: "Nationality analytics", href: "/rms/nationality-analytics", icon: GlobeAltIcon, permission: "view_rms" },
       { name: "Group what-if", href: "/rms/group-simulator", icon: UserGroupIcon, permission: "view_rms" },
