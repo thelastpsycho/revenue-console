@@ -4,7 +4,7 @@ routes/main.py so the existing scrape/allotment endpoints and their
 Selenium-based implementations are never touched by this work.
 """
 
-from flask import Blueprint, jsonify, request
+from flask import g, Blueprint, jsonify, request
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import (
@@ -54,6 +54,7 @@ def inventory():
             start_date, days,
             username=data.get('username') or None,
             password=data.get('password') or None,
+            source=f"manual:{(getattr(g, 'current_user', None) or {}).get('username', 'unknown')}",
         )
     except PMSApiError as e:
         return jsonify({"status": "error", "message": str(e)}), 502
@@ -96,6 +97,7 @@ def allotment():
             dry_run=dry_run,
             username=data.get('username') or None,
             password=data.get('password') or None,
+            source=f"manual:{(getattr(g, 'current_user', None) or {}).get('username', 'unknown')}",
         )
     except PMSApiError as e:
         return jsonify({"status": "error", "message": str(e)}), 502
@@ -162,6 +164,7 @@ def allotment_bulk_push():
             max_workers=max_concurrency,
             username=data.get('username') or None,
             password=data.get('password') or None,
+            source=f"manual:{(getattr(g, 'current_user', None) or {}).get('username', 'unknown')}",
         )
     except PMSApiError as e:
         return jsonify({"status": "error", "message": str(e)}), 502
