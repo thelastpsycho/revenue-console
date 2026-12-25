@@ -371,6 +371,23 @@ def daily_briefing():
     return jsonify({'status': 'success', **briefing()})
 
 
+@bp.route('/api/rms/what-changed', methods=['GET'])
+def what_changed():
+    """Why the numbers on the books moved between two snapshots: new,
+    cancelled and modified room-nights/revenue per stay-month, the top
+    drivers and the biggest single movements (revenue/what_changed.py).
+    days (default 1 = since yesterday's sync) or since=YYYY-MM-DD; months ahead (default 6)."""
+    from ..revenue import what_changed as wc
+    try:
+        since = _date_arg("since", None)
+        days = int(request.args.get("days", wc.DEFAULT_DAYS))
+        months = int(request.args.get("months", wc.DEFAULT_MONTHS))
+        result = wc.compute(days=days, since=since, months=months)
+    except ValueError as exc:
+        return _error(str(exc) or "since must be YYYY-MM-DD and days/months numbers", 400)
+    return jsonify({"status": "success", **result})
+
+
 @bp.route('/api/rms/segments/monthly', methods=['GET'])
 def segment_analysis():
     """Market segment x month: on the books vs STLY, LY final and segment
