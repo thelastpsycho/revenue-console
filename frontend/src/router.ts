@@ -21,6 +21,7 @@ const RmsOnlineView = () => import("./views/RmsOnlineView.vue");
 const RmsPickupView = () => import("./views/RmsPickupView.vue");
 const RmsCompanyAnalyticsView = () => import("./views/RmsCompanyAnalyticsView.vue");
 const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalyticsView.vue");
+const UpsellSpotterView = () => import("./views/UpsellSpotterView.vue");
 const RmsCancellationsView = () => import("./views/RmsCancellationsView.vue");
 const RmsGroupSimulatorView = () => import("./views/RmsGroupSimulatorView.vue");
 
@@ -307,6 +308,16 @@ const router = createRouter({
         title: "Nationality Analytics",
         description:
           "Length of stay, company, booking behaviour, pace & pickups and production by guest nationality.",
+        permission: "view_rms",
+      },
+    },
+    {
+      path: "/rms/upsell",
+      name: "rms-upsell",
+      component: UpsellSpotterView,
+      meta: {
+        title: "Upsell Spotter",
+        description: "Paid-upgrade opportunities: full room types with spare higher categories, priced from the BAR gap.",
         permission: "view_rms",
       },
     },

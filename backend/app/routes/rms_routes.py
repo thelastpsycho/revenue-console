@@ -8,7 +8,8 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, cancellations, group_simulator, rms_forecast, stay_controls, rms_online, rms_workspace
+from ..revenue import (booking_events, cancellations, group_simulator, rms_forecast, stay_controls,
+                       upsell_desk, upsell_spotter, rms_online, rms_workspace)
 
 bp = Blueprint('rms', __name__)
 
@@ -368,6 +369,63 @@ def channel_mix():
 def daily_briefing():
     from ..revenue.revenue_briefing import briefing
     return jsonify({'status': 'success', **briefing()})
+
+
+@bp.route('/api/rms/upsell', methods=['GET'])
+def upsell_opportunities():
+    """Paid-upgrade opportunities for the next `days` nights (revenue/upsell_spotter.py).
+    Read-only; shaped for the MCP and, later, the pre-arrival concierge chat."""
+    from ..stop_sale.rules import InventoryUnavailable
+    try:
+        result = upsell_spotter.opportunities(
+            days=int(request.args.get("days", upsell_spotter.DEFAULT_DAYS)),
+            price_share=float(request.args.get("share", upsell_spotter.DEFAULT_PRICE_SHARE)),
+            full_at=float(request.args.get("fullAt", upsell_spotter.DEFAULT_FULL_AT)),
+            target_max_fill=float(request.args.get("targetMaxFill", upsell_spotter.DEFAULT_TARGET_MAX_FILL)),
+        )
+    except upsell_spotter.UpsellError as exc:
+        return _error(str(exc), 400)
+    except ValueError:
+        return _error("days, share, fullAt and targetMaxFill must be numbers", 400)
+    except InventoryUnavailable as exc:
+        return _error(str(exc), 503)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/upsell/arrivals', methods=['GET'])
+def upsell_arrivals():
+    """Front-office list: today's (or `date`'s) arrivals to pitch an upgrade to,
+    with asking/floor prices and any recorded outcome. Read-only, so a reminder
+    or the MCP can fetch it."""
+    from ..stop_sale.rules import InventoryUnavailable
+    try:
+        result = upsell_desk.arrivals(
+            request.args.get("date") or None,
+            asking_share=float(request.args.get("asking", upsell_desk.DEFAULT_ASKING_SHARE)),
+            floor_share=float(request.args.get("floor", upsell_desk.DEFAULT_FLOOR_SHARE)),
+            full_at=float(request.args.get("fullAt", upsell_spotter.DEFAULT_FULL_AT)),
+            target_max_fill=float(request.args.get("targetMaxFill", upsell_spotter.DEFAULT_TARGET_MAX_FILL)),
+        )
+    except upsell_spotter.UpsellError as exc:
+        return _error(str(exc), 400)
+    except ValueError:
+        return _error("date must be YYYY-MM-DD and asking/floor/fullAt/targetMaxFill numbers", 400)
+    except InventoryUnavailable as exc:
+        return _error(str(exc), 503)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/upsell/outcomes', methods=['POST'])
+@require_permission('record_upsell_outcomes')
+def record_upsell_outcome():
+    data = request.get_json(silent=True) or {}
+    try:
+        record = upsell_desk.record_outcome(data, recorded_by=(getattr(g, "current_user", None) or {}).get("username"))
+    except upsell_desk.OutcomeError as exc:
+        return _error(str(exc), 400)
+    except OSError as exc:
+        return _error(f"Could not save the outcome: {exc}", 500)
+    return jsonify({"status": "success", "outcome": record})
 
 
 @bp.route('/api/rms/stay-controls', methods=['GET'])
