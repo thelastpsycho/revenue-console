@@ -624,3 +624,40 @@ def test_pace_route_accepts_nationality_and_group_filters(client):
     assert [r["rooms"] for r in res["rows"]] == [1, 1]
     assert client.get("/api/rms/pace?start=2026-10-20&end=2026-10-21&group=bogus").status_code == 400
     assert client.get("/api/rms/room-types").get_json()["nationalities"] == [{"id": 78, "name": "Indonesia"}]
+
+
+def _run(kind, finished_at, error=None):
+    return {"kind": kind, "finished_at": finished_at, "error": error}
+
+
+def test_sync_alert_flags_a_failed_scheduled_sync():
+    from datetime import timezone
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    runs = [_run("daily", "2026-12-23T21:45:00+00:00", "SSLError: EOF occurred"),
+            _run("daily", "2026-12-22T21:40:00+00:00")]
+    alert = be.sync_alert(runs, "2026-12-22T21:40:00+00:00", now)
+    assert alert["reason"] == "failed" and alert["kind"] == "daily"
+    assert alert["error"] == "SSLError: EOF occurred"
+    assert alert["lastSuccessfulSync"] == "2026-12-22T21:40:00+00:00"
+
+
+def test_sync_alert_is_none_when_latest_scheduled_sync_succeeded():
+    from datetime import timezone
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    runs = [_run("backfill", "2026-12-24T00:30:00+00:00", "boom"),  # manual backfill doesn't count
+            _run("daily", None),  # still running
+            _run("daily", "2026-12-23T21:40:00+00:00"),
+            _run("daily", "2026-12-22T21:40:00+00:00", "old failure")]
+    assert be.sync_alert(runs, "2026-12-23T21:40:00+00:00", now) is None
+
+
+def test_sync_alert_flags_a_stale_sync_without_a_failure():
+    from datetime import timezone
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    runs = [_run("daily", "2026-12-22T21:40:00+00:00")]
+    assert be.sync_alert(runs, "2026-12-22T21:40:00+00:00", now)["reason"] == "stale"  # 27 h ago
+    assert be.sync_alert([], None, now)["reason"] == "stale"
+
+
+def test_sync_status_includes_alert():
+    assert "alert" in be.status()
