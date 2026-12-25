@@ -324,6 +324,12 @@ const navigationAreas: NavArea[] = [
         permission: "manage_season_calendar",
       },
       {
+        name: "Events calendar",
+        href: "/events-calendar",
+        icon: TagIcon,
+        permission: "view_rms",
+      },
+      {
         name: "Allotment rules",
         href: "/allotment-rules",
         icon: AdjustmentsHorizontalIcon,

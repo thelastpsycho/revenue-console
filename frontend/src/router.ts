@@ -28,6 +28,7 @@ const RmsCancellationsView = () => import("./views/RmsCancellationsView.vue");
 const RmsGroupSimulatorView = () => import("./views/RmsGroupSimulatorView.vue");
 
 const SeasonCalendarView = () => import("./views/SeasonCalendarView.vue");
+const EventsCalendarView = () => import("./views/EventsCalendarView.vue");
 const AllotmentRulesView = () => import("./views/AllotmentRulesView.vue");
 const PromotionsView = () => import("./views/PromotionsView.vue");
 const BetaForecastView = () => import("./views/BetaForecastView.vue");
@@ -215,6 +216,17 @@ const router = createRouter({
         description:
           "Named date ranges (Nyepi, Lebaran, Lunar New Year, Easter, Australian school holidays, events) that set the yield engine's season tier.",
         permission: "manage_season_calendar",
+      },
+    },
+    {
+      path: "/events-calendar",
+      name: "events-calendar",
+      component: EventsCalendarView,
+      meta: {
+        title: "Events Calendar",
+        description:
+          "Informational date tags (Nyepi, Imlek, Ramadan, school holidays, conferences) shown on pace and the forecast. Never changes BAR or season tiers.",
+        permission: "view_rms",
       },
     },
     {

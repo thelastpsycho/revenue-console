@@ -100,6 +100,7 @@
             <button class="row-link" @click="$emit('openDay', r.date)">
               {{ dayLabel(r.date) }}
             </button>
+            <EventTags :events="eventsByDate[r.date]" />
             <span
               v-if="estimated(r)"
               class="ml-1 text-[11px] font-semibold text-amber-700"
@@ -137,6 +138,8 @@
   </RmsCard>
 </template>
 <script setup lang="ts">
+import EventTags from "./EventTags.vue";
+import { useEventsByDate } from "../composables/useEventsByDate";
 import { computed, ref, watch } from "vue";
 import axios from "../plugins/axios";
 import { Chart } from "vue-chartjs";
@@ -182,6 +185,7 @@ const props = defineProps<{
   pickupDays: number;
   compareWithBudget: boolean;
 }>();
+const eventsByDate = useEventsByDate(computed(() => props.rows.map((r) => r.date)));
 defineEmits<{ openDay: [date: string] }>();
 
 // Stay control suggestions (min stay / CTA / CTD) for the loaded dates,

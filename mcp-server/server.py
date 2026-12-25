@@ -417,6 +417,19 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_events(ctx: Context, start: str, end: str) -> dict[str, Any]:
+        """What's happening on each date in start..end (YYYY-MM-DD, max ~3 years) from the
+        operator's events calendar: Nyepi, Imlek, Ramadan, Lebaran, school holidays,
+        conferences. Returns {"dates": {date: [event, ...]}}; each event has name, dates,
+        category, markets affected, note, a series key and lastYear - the same-series event
+        a year earlier (e.g. last year's Ramadan, even though it moves), or null if not
+        entered. Use it to explain spikes/drops in pace or the forecast and to compare
+        like-for-like against last year. Informational only: events never change BAR or
+        season tiers. Dates with no entry simply have no events - don't infer holidays."""
+        return await client.get("/api/events/by-date", {"start": start, "end": end},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_what_changed(ctx: Context, days: int = 1, since: str | None = None,
                                months: int = 6) -> dict[str, Any]:
         """Why the numbers on the books moved: compares every reservation as of `since`

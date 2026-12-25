@@ -43,6 +43,7 @@ def create_app():
     from .routes import rms_routes
     from .routes import admin_routes
     from .routes import season_calendar_routes
+    from .routes import events_calendar_routes
     from .routes import allotment_rules_routes
     from .routes import promotions_routes
     from .routes import users_routes
@@ -62,6 +63,7 @@ def create_app():
     app.register_blueprint(rms_routes.bp)
     app.register_blueprint(admin_routes.bp)
     app.register_blueprint(season_calendar_routes.bp)
+    app.register_blueprint(events_calendar_routes.bp)
     app.register_blueprint(allotment_rules_routes.bp)
     app.register_blueprint(promotions_routes.bp)
     app.register_blueprint(users_routes.bp)
