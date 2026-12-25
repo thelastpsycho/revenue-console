@@ -25,6 +25,7 @@ stop-sale emails or pipeline runs.
 | `get_online_mix` | `/api/rms/online/*` | OTA/source production and direct share |
 | `get_pms_forecast` | `/api/rms/forecast` | PMS forecast reports (cached) |
 | `get_channel_mix` | `/api/rms/channel` | PMS channel mix (cached) |
+| `get_rate_whatif_learning` | `/api/forecast-beta/rate-elasticity`, `/rate-elasticity/what-if` | **Learning only - not for decisions.** Rate what-if beta (needs `view_forecast_beta`) |
 | `get_inventory` | `/api/db/combined-inventory` | Rooms remaining per type, by date |
 | `get_yield_allocation` | `/api/db/inventory-allocation` | Yield engine output: demand, BAR level, online allocation |
 | `get_bar_rate_table` | `/api/db/bar-rates` | BAR grid |

@@ -398,6 +398,28 @@ def build_server(client: ConsoleClient) -> MCPServer:
         """Channel mix from the PMS reports (cached): production by OTA / source."""
         return await client.get("/api/rms/channel", auth=_forwarded_auth(ctx))
 
+    # ---- Forecast beta (learning only) -----------------------------------------------
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_rate_whatif_learning(ctx: Context, room_type: str | None = None, start: str | None = None,
+                                       end: str | None = None, target_bar: str | None = None) -> dict[str, Any]:
+        """LEARNING ONLY - NOT FOR PRICING DECISIONS. The forecast beta's rate what-if: how
+        7-day pickup moved after past BAR changes vs comparable unchanged nights, per season
+        tier and lead-time group, with counts and an enoughData flag (20 changes per cell).
+        With start, end, room_type ("Deluxe Room"/"Premiere Room") and target_bar (e.g.
+        "BAR8") it also returns the what-if, which only estimates nights whose cell has
+        enough data. Always tell the user this is still learning (needs ~3-4 months) and
+        must not be used to set rates. Needs the view_forecast_beta permission."""
+        auth = _forwarded_auth(ctx)
+        params = {"roomType": room_type} if room_type else None
+        result = {"learningOnly": True,
+                  "learned": await client.get("/api/forecast-beta/rate-elasticity", params, auth=auth)}
+        if start and end and room_type and target_bar:
+            result["whatIf"] = await client.get("/api/forecast-beta/rate-elasticity/what-if",
+                                                {"start": start, "end": end, "roomType": room_type,
+                                                 "targetBar": target_bar}, auth=auth)
+        return result
+
     # ---- Inventory, yield, BAR, stop sale --------------------------------------------
 
     @mcp.tool(annotations=READ_ONLY)

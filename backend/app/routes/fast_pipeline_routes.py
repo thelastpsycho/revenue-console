@@ -114,6 +114,15 @@ def fast_pipeline_schedule_tick():
     except Exception as exc:  # never let the cache sync break pipeline scheduling
         print(f"Booking sync check failed: {exc}")
     try:
+        # Rate what-if (learning only): once-a-day BAR snapshot in its own
+        # background thread. Reads live data, writes only forecast_beta.db.
+        from .. import forecast_beta
+        if forecast_beta.ENABLED:
+            from ..forecast_beta import rate_elasticity
+            rate_elasticity.start_daily_capture_if_due()
+    except Exception as exc:  # learning must never break pipeline scheduling
+        print(f"Rate what-if learning check failed: {exc}")
+    try:
         config, reason = fast_pipeline_schedule.claim_due_run(fast_runner.try_acquire)
     except (OSError, ValueError) as exc:
         return jsonify({"status": "error", "started": False, "message": f"Could not build scheduled run: {exc}"}), 500
