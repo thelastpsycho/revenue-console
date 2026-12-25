@@ -430,6 +430,126 @@ def build_server(client: ConsoleClient) -> MCPServer:
                                 auth=_forwarded_auth(ctx))
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_what_changed(ctx: Context, days: int = 1, since: str | None = None,
+                               months: int = 6) -> dict[str, Any]:
+        """Why the numbers on the books moved: compares every reservation as of `since`
+        (YYYY-MM-DD) or `days` ago (default 1 = since yesterday's sync, max 31) against today,
+        for stay dates from the start of this month, `months` calendar months in all (default 6, max 12).
+        Splits the net room-night and GROSS IDR room-revenue change into new bookings,
+        cancellations and modifications, per stay-month and in total, with top drivers by
+        channel, market, company and group/FIT, the biggest single movements (reservation ids,
+        no guest data), ADR on the books before/after, and ready-made plain-English `summary`
+        lines. Room-nights are confirmed bookings, NOT occupancy - use get_occupancy for that.
+        Use this for "what changed overnight?" / "why did February move this week?"."""
+        return await client.get("/api/rms/what-changed", {"days": days, "since": since, "months": months},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_segment_analysis(ctx: Context, start: str | None = None, end: str | None = None,
+                                   comparison: str = "weekday") -> dict[str, Any]:
+        """Market segment x month (corporate, government, wholesale, online, MICE...): room-nights,
+        ADR and GROSS room revenue (IDR) on the books, vs same time last year (stly), vs how last
+        year finished (lyFinal) and vs the segment budget, with each month's biggest drag and gain
+        vs last year and vs budget - use it to say which segment is pulling a month down.
+        start/end YYYY-MM-DD (default: this month + ~5 months, max 366 days); comparison weekday
+        (default, same weekday last year) or calendar. Respect each month's stlyQuality /
+        lyFinalQuality flags (estimated or unavailable comparisons must be said so). Occupancy is
+        NOT in this tool - use get_occupancy for that."""
+        _check_range(start, end)
+        return await client.get("/api/rms/segments/monthly", {"start": start, "end": end, "comparison": comparison},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_upsell_opportunities(ctx: Context, days: int = 7, price_share_pct: float = 50,
+                                       full_at_pct: float = 85, target_max_fill_pct: float = 85) -> dict[str, Any]:
+        """Paid room-upgrade opportunities for the next `days` nights (1-30), from the console's
+        per-room-type inventory: where a lower category is at least full_at_pct full and a higher
+        category on its upgrade ladder has rooms to spare (kept at most target_max_fill_pct full),
+        it lists per night and path the rooms that can be upsold, the BAR rate gap, a suggested
+        upgrade price (price_share_pct of the gap) and potential extra revenue, plus the bookings
+        arriving in the constrained category as upgrade targets (reservation id, dates, room type,
+        channel - no guest data). The freed lower-category room's resale value isn't counted."""
+        return await client.get("/api/rms/upsell", {"days": days, "share": price_share_pct, "fullAt": full_at_pct,
+                                                    "targetMaxFill": target_max_fill_pct},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_upgrade_arrivals(ctx: Context, date: str | None = None, asking_share_pct: float = 50,
+                                   floor_share_pct: float = 30) -> dict[str, Any]:
+        """The front-office upgrade list for arrivals on `date` (YYYY-MM-DD, default today): each
+        arrival booked in a nearly-full room type with a higher category free for its whole stay,
+        ranked by an upsell potential score (stay length, entry category, channel, lead time - the
+        cache has no guest notes, so occasions can't be detected), with the room to offer, an
+        asking price and a floor price per night and in total (shares of the BAR gap), and any
+        recorded outcome (sold with price / declined), plus sold count and revenue. Group blocks
+        are left out. No guest data."""
+        return await client.get("/api/rms/upsell/arrivals", {"date": date, "asking": asking_share_pct,
+                                                            "floor": floor_share_pct},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_month_end_forecast(ctx: Context, months: int = 6) -> dict[str, Any]:
+        """Month-end landing vs budget for the current month and the next ones (months, default 6,
+        max 12): forecast whole-hotel occupancy (PMS rooms sold + expected pickup, over the PMS room
+        count), room-nights, ADR and gross room revenue (IDR) against the segment budget, the gap, and
+        a status (behind = forecast revenue under 90% of budget, watch, on_track, no_budget). Pickup comes
+        from the Forecast beta's regression for Deluxe/Premiere (modelCoverage says how much) plus last
+        year's pickup for the other room types - an estimate, so present it as where the month is
+        heading, not a promise. Needs the Forecast beta enabled and the view_forecast_beta permission."""
+        return await client.get("/api/forecast-beta/month-end", {"months": months}, auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_stay_control_suggestions(ctx: Context, start: str | None = None,
+                                           end: str | None = None) -> dict[str, Any]:
+        """Suggested stay restrictions per night (default the next 90 days, max 180):
+        "min_stay" (Min 2: a busy night next to a soft one), "cta" (closed to arrival:
+        middle of a sell-out run) and "ctd" (closed to departure: a soft night right
+        after a peak one), each with a plain reason and the PMS occupancy behind it.
+        Suggestions only - the console doesn't apply them; the operator does in the
+        channel manager. Say so when presenting them."""
+        _check_range(start, end)
+        return await client.get("/api/rms/stay-controls", {"start": start, "end": end},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_cancellations(ctx: Context, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+        """Cancellation history for reservations ARRIVING start..end (YYYY-MM-DD; default the last
+        365 days, so outcomes are final): cancellation rate by bookings and room-nights, by channel,
+        lead time (booked how far ahead), FIT vs group and market, median days before arrival that
+        bookings cancel, and no-shows (counted separately, not as cancellations)."""
+        return await client.get("/api/rms/cancellations", {"start": start, "end": end},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_cancellation_outlook(ctx: Context, days: int = 30) -> dict[str, Any]:
+        """Expected cancellations among bookings currently on the books for the next `days` nights
+        (max 180): room-nights expected to cancel in total, by channel and per night. Each booking
+        gets the historical chance that a booking from the same channel, still active at the same
+        lead time, went on to cancel - an estimate, so present it as expected, not certain."""
+        return await client.get("/api/rms/cancellations/outlook", {"days": days}, auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def simulate_group(ctx: Context, arrival: str, departure: str, rooms: int | list[int],
+                             rate: float, ancillary_per_room_night: float = 0) -> dict[str, Any]:
+        """What-if for a group block: should the hotel take it? Compares whole-hotel
+        occupancy, ADR and GROSS room revenue (IDR) for each night with and without the
+        group, netting out displacement - expected FIT pickup the group would turn away
+        on nights it pushes the hotel to capacity (existing bookings are never displaced).
+        arrival/departure: YYYY-MM-DD, departure = check-out day (max 60 nights).
+        rooms: rooms per night, one number for every night or a list with one per night.
+        rate: gross group rate per room-night in IDR. ancillary_per_room_night: optional
+        extra spend per group room-night (meeting package, F&B), counted in the net gain.
+        Returns a verdict (take / neutral / decline_or_renegotiate), the net gain, the
+        displacement cost, the break-even group rate and a per-night table. The
+        forecast is PMS rooms sold + last year's pickup from the same lead time - say so
+        when presenting it, and flag any warnings (e.g. rooms that don't fit)."""
+        per_night = ",".join(str(int(r)) for r in rooms) if isinstance(rooms, list) else str(int(rooms))
+        return await client.get("/api/rms/group-simulation",
+                                {"arrival": arrival, "departure": departure, "rooms": per_night,
+                                 "rate": rate, "ancillary": ancillary_per_room_night or None},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))
