@@ -106,6 +106,13 @@
               :title="`Comparison: ${r.comparisonQuality} · Pickup: ${r.pickupQuality}`"
               >est.</span
             >
+            <span
+              v-for="s in stayControls[r.date] || []"
+              :key="s.type"
+              class="ml-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700"
+              :title="`Suggested (apply in the channel manager): ${s.reason}`"
+              >{{ s.label }}</span
+            >
           </td>
           <td class="num">{{ num(currentRooms(r)) }}</td>
           <td :class="['num', signClass(gap(r))]">{{ signed(gap(r)) }}</td>
@@ -130,7 +137,8 @@
   </RmsCard>
 </template>
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import axios from "../plugins/axios";
 import { Chart } from "vue-chartjs";
 import type { ChartOptions, ChartTypeRegistry } from "chart.js";
 import RmsCard from "./RmsCard.vue";
@@ -175,6 +183,27 @@ const props = defineProps<{
   compareWithBudget: boolean;
 }>();
 defineEmits<{ openDay: [date: string] }>();
+
+// Stay control suggestions (min stay / CTA / CTD) for the loaded dates,
+// shown as small badges next to each night. Whole-hotel only.
+interface StaySuggestion { date: string; type: string; label: string; reason: string }
+const stayControls = ref<Record<string, StaySuggestion[]>>({});
+async function loadStayControls() {
+  const dates = props.rows.map((r) => r.date).sort();
+  if (!dates.length) return;
+  try {
+    const res = await axios.get("/api/rms/stay-controls", {
+      params: { start: dates[0], end: dates[dates.length - 1] },
+    });
+    const byDate: Record<string, StaySuggestion[]> = {};
+    for (const sug of res.data.suggestions as StaySuggestion[])
+      (byDate[sug.date] ||= []).push(sug);
+    stayControls.value = byDate;
+  } catch {
+    stayControls.value = {}; // badges are a nice-to-have; never break the pace table
+  }
+}
+watch(() => props.rows, loadStayControls, { immediate: true });
 const chartView = defineModel<string>("chartView", { required: true });
 const behindOnly = ref(false);
 
