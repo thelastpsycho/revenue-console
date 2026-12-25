@@ -417,6 +417,17 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_month_end_forecast(ctx: Context, months: int = 6) -> dict[str, Any]:
+        """Month-end landing vs budget for the current month and the next ones (months, default 6,
+        max 12): forecast whole-hotel occupancy (PMS rooms sold + expected pickup, over the PMS room
+        count), room-nights, ADR and gross room revenue (IDR) against the segment budget, the gap, and
+        a status (behind = forecast revenue under 90% of budget, watch, on_track, no_budget). Pickup comes
+        from the Forecast beta's regression for Deluxe/Premiere (modelCoverage says how much) plus last
+        year's pickup for the other room types - an estimate, so present it as where the month is
+        heading, not a promise. Needs the Forecast beta enabled and the view_forecast_beta permission."""
+        return await client.get("/api/forecast-beta/month-end", {"months": months}, auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_stay_control_suggestions(ctx: Context, start: str | None = None,
                                            end: str | None = None) -> dict[str, Any]:
         """Suggested stay restrictions per night (default the next 90 days, max 180):
