@@ -21,6 +21,7 @@ const RmsOnlineView = () => import("./views/RmsOnlineView.vue");
 const RmsPickupView = () => import("./views/RmsPickupView.vue");
 const RmsCompanyAnalyticsView = () => import("./views/RmsCompanyAnalyticsView.vue");
 const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalyticsView.vue");
+const RmsGroupSimulatorView = () => import("./views/RmsGroupSimulatorView.vue");
 
 const SeasonCalendarView = () => import("./views/SeasonCalendarView.vue");
 const AllotmentRulesView = () => import("./views/AllotmentRulesView.vue");
@@ -305,6 +306,16 @@ const router = createRouter({
         title: "Nationality Analytics",
         description:
           "Length of stay, company, booking behaviour, pace & pickups and production by guest nationality.",
+        permission: "view_rms",
+      },
+    },
+    {
+      path: "/rms/group-simulator",
+      name: "rms-group-simulator",
+      component: RmsGroupSimulatorView,
+      meta: {
+        title: "Group What-If",
+        description: "Should we take this group? Occupancy, ADR and revenue with and without it, net of displaced FIT.",
         permission: "view_rms",
       },
     },
