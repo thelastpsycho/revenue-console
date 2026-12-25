@@ -390,7 +390,9 @@ def run_pipeline(config):
                 _emit("allotment", "success", f"Nothing to push - {plan['skipped_ranges']} range(s) already match the channel manager")
             else:
                 total_jobs = len(plan["jobs"])
-                _emit("allotment", "info", f"{total_jobs} job(s) planned, {plan['skipped_ranges']} range(s) skipped (already matches CM)")
+                _emit("allotment", "info", f"{total_jobs} job(s) planned, {plan['skipped_ranges']} range(s) skipped (already matches CM or on hold)")
+                if plan.get("held_dates"):
+                    _emit("allotment", "info", f"{plan['held_dates']} room-date(s) on allotment hold, left untouched")
 
                 progress = {"n": 0}
 
@@ -417,6 +419,7 @@ def run_pipeline(config):
                     username=config["pmsUsername"], password=config["pmsPassword"],
                     on_result=_on_job_result,
                     on_retry=_on_retry,
+                    source=f"fast_pipeline:{config.get('scheduleMode') or 'manual'}",
                 )
                 allotment_result = result
                 mode = "dry run" if allotment_dry_run else "LIVE"
