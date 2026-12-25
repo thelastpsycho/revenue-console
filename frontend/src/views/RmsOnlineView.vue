@@ -23,8 +23,20 @@
           class="neu-card absolute left-0 top-full z-30 mt-1 w-72 space-y-3 p-3 shadow-lg"
         >
           <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" class="btn-flat px-2 py-1 text-xs" @click="thisWeek">
+              This week
+            </button>
             <button type="button" class="btn-flat px-2 py-1 text-xs" @click="thisMonth">
               This month
+            </button>
+            <button type="button" class="btn-flat px-2 py-1 text-xs" @click="thisYear">
+              This year
+            </button>
+            <button type="button" class="btn-flat px-2 py-1 text-xs" @click="monthToDate">
+              Month to date
+            </button>
+            <button type="button" class="btn-flat px-2 py-1 text-xs" @click="yearToDate">
+              Year to date
             </button>
             <button type="button" class="btn-flat px-2 py-1 text-xs" @click="applyDatePreset(3)">
               3 months
@@ -308,6 +320,28 @@ function thisMonth() {
   );
   dateMenuOpen.value = false;
   apply();
+}
+
+function setRangeAndApply(start: string, end: string) {
+  filters.start = start;
+  filters.end = end;
+  dateMenuOpen.value = false;
+  apply();
+}
+// Week runs Monday to Sunday.
+function thisWeek() {
+  const dow = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0 = Sunday
+  const start = addDays(today, -((dow + 6) % 7));
+  setRangeAndApply(start, addDays(start, 6));
+}
+function thisYear() {
+  setRangeAndApply(`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`);
+}
+function monthToDate() {
+  setRangeAndApply(`${today.slice(0, 7)}-01`, today);
+}
+function yearToDate() {
+  setRangeAndApply(`${today.slice(0, 4)}-01-01`, today);
 }
 
 onMounted(async () => {
