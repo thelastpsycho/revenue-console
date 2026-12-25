@@ -14,6 +14,7 @@ from selenium.webdriver.common.keys import Keys
 from ...shared import log_queue, allotment_run_control
 from ...inventory.allocation_repository import load_allocation_rows
 from ...inventory.cm_repository import load_cm_current_values
+from ...inventory import allotment_holds
 
 # Room types not covered by allotment_updater.py (Deluxe Room / Premiere Room).
 # Each maps to exactly one PMS checkbox value, verified live in the "Add Room" modal
@@ -305,6 +306,7 @@ def build_batches(allocation_rows, skip_unchanged=True):
     5. Chunk each group's date ranges into batches of up to MAX_DATE_RANGES_PER_SAVE.
     """
     cm_values = load_cm_current_values() if skip_unchanged else {}
+    held = allotment_holds.held_dates_by_type()
     rows = []
     for row in allocation_rows:
         date_obj = datetime.strptime(row['Date'], '%Y-%m-%d')
@@ -324,7 +326,8 @@ def build_batches(allocation_rows, skip_unchanged=True):
         for row in rows:
             value = row[room_type]
             cm_current = cm_values.get(row['cm_date'], {}).get(cm_column) if cm_column else None
-            skip = skip_unchanged and cm_column is not None and cm_current is not None and int(cm_current) == value
+            skip = (skip_unchanged and cm_column is not None and cm_current is not None and int(cm_current) == value) \
+                or allotment_holds.is_held(held, config['checkbox_value'], row['cm_date'])
             if current_run is None:
                 current_run = {'start': row['date'], 'end': row['date'], 'value': value, 'skip': skip}
             elif value == current_run['value'] and skip == current_run['skip']:

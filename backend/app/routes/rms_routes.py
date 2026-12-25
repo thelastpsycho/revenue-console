@@ -8,7 +8,7 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, cancellations, rms_forecast, rms_online, rms_workspace
+from ..revenue import booking_events, cancellations, group_simulator, rms_forecast, rms_online, rms_workspace
 
 bp = Blueprint('rms', __name__)
 
@@ -391,3 +391,28 @@ def cancellation_outlook():
     except ValueError:
         return _error("days must be a number", 400)
     return jsonify({"status": "success", **cancellations.outlook(days)})
+
+
+@bp.route('/api/rms/group-simulation', methods=['GET'])
+def group_simulation():
+    """What-if for a group block: occupancy, ADR and room revenue with and
+    without the group, net of displaced FIT business (revenue/group_simulator.py).
+    Read-only, so the MCP can call it too. rooms is one number for every night,
+    or comma-separated per night."""
+    try:
+        arrival = date.fromisoformat(request.args["arrival"])
+        departure = date.fromisoformat(request.args["departure"])
+        raw_rooms = request.args["rooms"]
+        rooms = [int(r) for r in raw_rooms.split(",")] if "," in raw_rooms else int(raw_rooms)
+        rate = float(request.args["rate"])
+        ancillary = float(request.args.get("ancillary", 0) or 0)
+    except KeyError as exc:
+        return _error(f"Missing {exc.args[0]} (arrival, departure, rooms and rate are required)", 400)
+    except ValueError:
+        return _error("arrival/departure must be YYYY-MM-DD, rooms a number (or comma-separated "
+                      "per night) and rate/ancillary numbers", 400)
+    try:
+        result = group_simulator.simulate(arrival, departure, rooms, rate, ancillary_per_room_night=ancillary)
+    except group_simulator.SimulationError as exc:
+        return _error(str(exc), 400)
+    return jsonify({"status": "success", **result})

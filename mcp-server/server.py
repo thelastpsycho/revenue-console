@@ -434,6 +434,27 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return await client.get("/api/rms/cancellations/outlook", {"days": days}, auth=_forwarded_auth(ctx))
 
     @mcp.tool(annotations=READ_ONLY)
+    async def simulate_group(ctx: Context, arrival: str, departure: str, rooms: int | list[int],
+                             rate: float, ancillary_per_room_night: float = 0) -> dict[str, Any]:
+        """What-if for a group block: should the hotel take it? Compares whole-hotel
+        occupancy, ADR and GROSS room revenue (IDR) for each night with and without the
+        group, netting out displacement - expected FIT pickup the group would turn away
+        on nights it pushes the hotel to capacity (existing bookings are never displaced).
+        arrival/departure: YYYY-MM-DD, departure = check-out day (max 60 nights).
+        rooms: rooms per night, one number for every night or a list with one per night.
+        rate: gross group rate per room-night in IDR. ancillary_per_room_night: optional
+        extra spend per group room-night (meeting package, F&B), counted in the net gain.
+        Returns a verdict (take / neutral / decline_or_renegotiate), the net gain, the
+        displacement cost, the break-even group rate and a per-night table. The
+        forecast is PMS rooms sold + last year's pickup from the same lead time - say so
+        when presenting it, and flag any warnings (e.g. rooms that don't fit)."""
+        per_night = ",".join(str(int(r)) for r in rooms) if isinstance(rooms, list) else str(int(rooms))
+        return await client.get("/api/rms/group-simulation",
+                                {"arrival": arrival, "departure": departure, "rooms": per_night,
+                                 "rate": rate, "ancillary": ancillary_per_room_night or None},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_bar_rate_table(ctx: Context) -> dict[str, Any]:
         """The BAR rate grid: rate per room type and BAR level, with discount %."""
         body = await client.get("/api/db/bar-rates", auth=_forwarded_auth(ctx))

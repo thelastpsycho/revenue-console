@@ -15,12 +15,14 @@ const FastApiPipelineView = () => import("./views/FastApiPipelineView.vue");
 const FastPipelineHistoryView = () =>
   import("./views/FastPipelineHistoryView.vue");
 const StopSaleView = () => import("./views/StopSaleView.vue");
+const ChangeLogView = () => import("./views/ChangeLogView.vue");
 const RmsView = () => import("./views/RmsView.vue");
 const RmsOnlineView = () => import("./views/RmsOnlineView.vue");
 const RmsPickupView = () => import("./views/RmsPickupView.vue");
 const RmsCompanyAnalyticsView = () => import("./views/RmsCompanyAnalyticsView.vue");
 const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalyticsView.vue");
 const RmsCancellationsView = () => import("./views/RmsCancellationsView.vue");
+const RmsGroupSimulatorView = () => import("./views/RmsGroupSimulatorView.vue");
 
 const SeasonCalendarView = () => import("./views/SeasonCalendarView.vue");
 const AllotmentRulesView = () => import("./views/AllotmentRulesView.vue");
@@ -181,6 +183,16 @@ const router = createRouter({
       },
     },
     {
+      path: "/change-log",
+      name: "change-log",
+      component: ChangeLogView,
+      meta: {
+        title: "Change Log",
+        description: "Every BAR and allotment change the console pushed, and every hold added or removed.",
+        permission: "view_change_log",
+      },
+    },
+    {
       path: "/stop-sale",
       name: "stop-sale",
       component: StopSaleView,
@@ -305,6 +317,16 @@ const router = createRouter({
       meta: {
         title: "Cancellations",
         description: "How often bookings cancel by channel and lead time, and what's likely to cancel next.",
+        permission: "view_rms",
+      },
+    },
+    {
+      path: "/rms/group-simulator",
+      name: "rms-group-simulator",
+      component: RmsGroupSimulatorView,
+      meta: {
+        title: "Group What-If",
+        description: "Should we take this group? Occupancy, ADR and revenue with and without it, net of displaced FIT.",
         permission: "view_rms",
       },
     },
