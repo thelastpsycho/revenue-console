@@ -35,6 +35,7 @@ import json
 from zoneinfo import ZoneInfo
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
@@ -58,6 +59,21 @@ WEEKLY_FORWARD_DAYS = 365
 # Scheduled syncs start at/after this local time, so the PMS night audit has run.
 SCHEDULED_HOUR = 5
 SCHEDULED_MINUTE = 30
+# Within a run, a dropped connection (e.g. an SSL error) on one window is
+# retried on the same logged-in session, so it never costs another PMS login.
+WINDOW_RETRY_DELAYS = (5, 20)  # seconds before the 2nd and 3rd try
+# Between scheduled runs: after a failed daily/weekly sync the scheduler tick
+# used to start a fresh run (with a fresh PMS login) every time it polled.
+# The PMS locks an account after 3 failed logins, so back off instead:
+# 15 min, 30, 60, 120, capped at 4 h, and give up for the day after 4 failures.
+RETRY_BASE_MINUTES = 15
+RETRY_MAX_MINUTES = 240
+MAX_SCHEDULED_FAILURES_PER_DAY = 4
+# A login rejection won't fix itself, and every retry is another failed login
+# towards the lockout - so the scheduler stops until a sync succeeds again
+# (e.g. a manual run from the Data & Settings tab after fixing the password).
+LOGIN_FAILURE_MARKER = "PMS login failed"
+_sleep = time.sleep
 
 _db_lock = threading.Lock()
 _sync_lock = threading.Lock()
@@ -443,7 +459,7 @@ def _run_sync(kind, jobs, backfill_days, client_factory):
     try:
         client = client_factory().login()
         for mode, start, end in jobs:
-            rows += upsert(fetch_window(client, mode, start, end))
+            rows += upsert(_fetch_window_with_retry(client, mode, start, end))
             with _sync_lock:
                 _status.update(done=_status["done"] + 1, rows=rows)
     except (PMSApiError, OSError, ValueError, KeyError) as exc:
@@ -466,9 +482,64 @@ def _run_sync(kind, jobs, backfill_days, client_factory):
         _status.update(running=False, finishedAt=finished, rows=rows, error=error)
 
 
+def _fetch_window_with_retry(client, mode, start, end):
+    """fetch_window(), retrying a dropped connection (OSError covers requests'
+    SSL/connection errors) on the same session. PMS errors are not retried."""
+    for delay in (*WINDOW_RETRY_DELAYS, None):
+        try:
+            return fetch_window(client, mode, start, end)
+        except OSError:
+            if delay is None:
+                raise
+            _sleep(delay)
+
+
+def _recent_scheduled_failures(conn):
+    """Failed daily/weekly runs since the last successful one, newest first,
+    as (started_at local datetime, error). Unfinished runs are skipped."""
+    tz = ZoneInfo("Asia/Makassar")
+    rows = conn.execute(
+        "SELECT started_at, finished_at, error FROM sync_runs"
+        " WHERE kind IN ('daily', 'weekly') ORDER BY id DESC LIMIT 50"
+    ).fetchall()
+    failures = []
+    for r in rows:
+        if r["finished_at"] is None:
+            continue
+        if not r["error"]:
+            break
+        started = datetime.fromisoformat(r["started_at"]).astimezone(tz)
+        failures.append((started, r["error"]))
+    return failures
+
+
+def scheduled_retry_block(now=None):
+    """Why the scheduler must hold off right now, or None. See the
+    RETRY_* constants: backs off after failures, stops after a login rejection."""
+    tz = ZoneInfo("Asia/Makassar")
+    now = now or datetime.now(tz)
+    local_now = now.replace(tzinfo=tz) if now.tzinfo is None else now.astimezone(tz)
+    with _db_lock, _db() as conn:
+        failures = _recent_scheduled_failures(conn)
+    if not failures:
+        return None
+    last_started, last_error = failures[0]
+    if LOGIN_FAILURE_MARKER in (last_error or ""):
+        return "PMS login was rejected - automatic syncs paused until a sync succeeds"
+    today_failures = [f for f in failures if f[0].date() == local_now.date()]
+    if len(today_failures) >= MAX_SCHEDULED_FAILURES_PER_DAY:
+        return f"{len(today_failures)} failed syncs today - automatic syncs paused until tomorrow"
+    wait = min(RETRY_BASE_MINUTES * 2 ** (len(today_failures) - 1), RETRY_MAX_MINUTES) if today_failures else 0
+    retry_at = last_started + timedelta(minutes=wait)
+    if local_now < retry_at:
+        return f"Backing off after a failed sync - next try after {retry_at:%H:%M}"
+    return None
+
+
 def due_scheduled_kind(now=None):
     """'weekly', 'daily' or None - what the scheduler tick should start.
-    Nothing runs before a backfill exists (the operator starts that)."""
+    Nothing runs before a backfill exists (the operator starts that), and
+    nothing runs while scheduled_retry_block() says to hold off."""
     now = now or datetime.now(ZoneInfo("Asia/Makassar"))
     if (now.hour, now.minute) < (SCHEDULED_HOUR, SCHEDULED_MINUTE):
         return None
@@ -477,6 +548,8 @@ def due_scheduled_kind(now=None):
             return None
         last_weekly = _get_meta(conn, "lastWeekly")
         last_daily = _get_meta(conn, "lastDaily")
+    if scheduled_retry_block(now):
+        return None
     today = now.date()
     if not last_weekly or date.fromisoformat(last_weekly) <= today - timedelta(days=7):
         return "weekly"
