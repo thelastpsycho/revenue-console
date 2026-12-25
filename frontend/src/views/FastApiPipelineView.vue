@@ -274,6 +274,7 @@
         <DedgeSessionCard />
         <BarHoldDatesCard />
         <AllotmentHoldDatesCard />
+        <StayControlSuggestionsCard />
       </div>
     </div>
 
@@ -462,6 +463,7 @@ import PipelineScheduleCard, { type ScheduleRunConfig } from '../components/Pipe
 import DedgeSessionCard from '../components/DedgeSessionCard.vue'
 import BarHoldDatesCard from '../components/BarHoldDatesCard.vue'
 import AllotmentHoldDatesCard from '../components/AllotmentHoldDatesCard.vue'
+import StayControlSuggestionsCard from '../components/StayControlSuggestionsCard.vue'
 import { useDedgeAuth } from '../composables/useDedgeAuth'
 import { usePipelineStream, type PipelineStepDef } from '../composables/usePipelineStream'
 import { todayLocalDateString } from '../utils/date'
