@@ -51,6 +51,8 @@
       <p v-if="loadError" class="font-semibold text-rose-700">{{ loadError }}</p>
     </div>
 
+    <MonthEndLandingCard />
+
     <!-- Model health -->
     <div class="neu-card overflow-hidden">
       <div class="border-b border-slate-200 p-4">
@@ -184,7 +186,7 @@
           </thead>
           <tbody class="divide-y divide-slate-100">
             <tr v-for="row in forecast" :key="`${row.roomType}-${row.stayDate}`">
-              <td class="whitespace-nowrap px-4 py-2">{{ row.stayDate }}</td>
+              <td class="whitespace-nowrap px-4 py-2">{{ row.stayDate }}<EventTags :events="eventsByDate[row.stayDate]" /></td>
               <td class="px-4 py-2 font-semibold">{{ row.roomType }}</td>
               <td class="px-4 py-2">{{ row.leadDays }}d</td>
               <td class="px-4 py-2">{{ row.otb }}</td>
@@ -558,6 +560,9 @@ import axios from '../plugins/axios'
 import PageHeader from '../components/PageHeader.vue'
 import RmsSkeleton from '../components/RmsSkeleton.vue'
 import RateWhatIfLearningCard from '../components/RateWhatIfLearningCard.vue'
+import EventTags from '../components/EventTags.vue'
+import { useEventsByDate } from '../composables/useEventsByDate'
+import MonthEndLandingCard from '../components/MonthEndLandingCard.vue'
 
 function localIsoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -613,6 +618,7 @@ const BAR_LEVELS = ['BAR2', 'BAR3', 'BAR4', 'BAR5', 'BAR6', 'BAR7']
 const MIN_SEASON_DAYS = 270 // mirrors price_sensitivity.MIN_SEASON_DAYS, for the summary table only
 
 const forecast = ref<ForecastRow[]>([])
+const eventsByDate = useEventsByDate(computed(() => forecast.value.map((r) => r.stayDate)))
 const shadowBar = ref<ShadowBarRow[]>([])
 const alerts = ref<AlertRow[]>([])
 const health = reactive<{ models: ModelRow[]; backtests: BacktestRow[]; parser: { runsParsed: number; totalUnparsedLines: number; recentErrors: any[] } }>({

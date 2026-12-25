@@ -9,7 +9,7 @@ from datetime import timedelta
 from flask import Blueprint, jsonify, request
 
 from ..accounts.permissions import require_permission
-from ..forecast_beta import bar_history, comp_rates, price_sensitivity, rate_elasticity, service, shadow_bar
+from ..forecast_beta import bar_history, comp_rates, month_end, price_sensitivity, rate_elasticity, service, shadow_bar
 from ..revenue import booking_events as be
 
 bp = Blueprint('forecast_beta', __name__)
@@ -235,6 +235,18 @@ def recommended_bar_route():
     if not room_type or not stay_date:
         return _error("roomType and stayDate are required")
     return jsonify({"status": "success", **price_sensitivity.recommended_bar(stay_date, room_type)})
+
+
+@bp.route('/api/forecast-beta/month-end', methods=['GET'])
+@require_permission('view_forecast_beta')
+def month_end_landing():
+    """Where each of the next `months` months (default 6, max 12) is heading
+    against budget - see forecast_beta/month_end.py."""
+    try:
+        months = int(request.args.get("months", month_end.DEFAULT_MONTHS))
+    except ValueError:
+        return _error("months must be a number")
+    return jsonify({"status": "success", **month_end.landing(months)})
 
 
 # Rate what-if - LEARNING ONLY. Read-only; the daily capture runs from the

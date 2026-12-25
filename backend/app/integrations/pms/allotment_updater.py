@@ -14,6 +14,7 @@ from selenium.webdriver.common.keys import Keys
 from ...shared import log_queue, allotment_run_control
 from ...inventory.allocation_repository import load_allocation_rows
 from ...inventory.cm_repository import load_cm_current_values
+from ...inventory import allotment_holds
 from ...infrastructure.paths import get_data_dir
 
 def wait_for_toast_disappear(driver, timeout=10):
@@ -520,6 +521,9 @@ def _process_room_type(driver, room_type, max_dates=None, skip_unchanged=True):
         # Read and process allocation data
         log(driver, "Reading allocation data...")
         cm_values = load_cm_current_values() if skip_unchanged and cm_column else {}
+        held_days = allotment_holds.held_dates_by_type().get(room_config['checkbox_value'], set())
+        if held_days:
+            log(driver, f"{len(held_days)} date(s) on allotment hold for {room_config['label']} - skipped")
         date_inventory = []
         try:
             for row in load_allocation_rows():
@@ -531,7 +535,7 @@ def _process_room_type(driver, room_type, max_dates=None, skip_unchanged=True):
                 date_inventory.append({
                     'date': formatted_date,
                     'inventory': inventory,
-                    'skip': is_unchanged,
+                    'skip': is_unchanged or row['Date'] in held_days,
                 })
             log(driver, f"Successfully read {len(date_inventory)} dates from allocation DB")
             if max_dates:

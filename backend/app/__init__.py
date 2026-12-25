@@ -38,10 +38,12 @@ def create_app():
     from .routes import fast_pipeline_routes
     from .routes import dedge_auth_routes
     from .routes import bar_hold_routes
+    from .routes import allotment_hold_routes
     from .routes import stop_sale_routes
     from .routes import rms_routes
     from .routes import admin_routes
     from .routes import season_calendar_routes
+    from .routes import events_calendar_routes
     from .routes import allotment_rules_routes
     from .routes import promotions_routes
     from .routes import users_routes
@@ -56,10 +58,12 @@ def create_app():
     app.register_blueprint(fast_pipeline_routes.bp)
     app.register_blueprint(dedge_auth_routes.bp)
     app.register_blueprint(bar_hold_routes.bp)
+    app.register_blueprint(allotment_hold_routes.bp)
     app.register_blueprint(stop_sale_routes.bp)
     app.register_blueprint(rms_routes.bp)
     app.register_blueprint(admin_routes.bp)
     app.register_blueprint(season_calendar_routes.bp)
+    app.register_blueprint(events_calendar_routes.bp)
     app.register_blueprint(allotment_rules_routes.bp)
     app.register_blueprint(promotions_routes.bp)
     app.register_blueprint(users_routes.bp)
