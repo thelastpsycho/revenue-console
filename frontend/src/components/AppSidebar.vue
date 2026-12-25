@@ -208,6 +208,9 @@ import {
   KeyIcon,
   ArrowRightOnRectangleIcon,
   SparklesIcon,
+  XCircleIcon,
+  UserGroupIcon,
+  ClipboardDocumentListIcon,
 } from "@heroicons/vue/24/outline";
 
 defineProps<{ open: boolean }>();
@@ -256,8 +259,10 @@ const navigationAreas: NavArea[] = [
       { name: "RMS", href: "/rms", icon: PresentationChartLineIcon, permission: "view_rms" },
       { name: "Online segment", href: "/rms/online", icon: ChartBarIcon, permission: "view_rms" },
       { name: "Pickup by month", href: "/rms/pick-up", icon: ArrowTrendingUpIcon, permission: "view_rms" },
+      { name: "Cancellations", href: "/rms/cancellations", icon: XCircleIcon, permission: "view_rms" },
       { name: "Company analytics", href: "/rms/company-analytics", icon: BuildingOffice2Icon, permission: "view_rms" },
       { name: "Nationality analytics", href: "/rms/nationality-analytics", icon: GlobeAltIcon, permission: "view_rms" },
+      { name: "Group what-if", href: "/rms/group-simulator", icon: UserGroupIcon, permission: "view_rms" },
       { name: "Forecast & pricing", href: "/beta/forecast", icon: SparklesIcon, permission: "view_forecast_beta", badge: "beta" },
     ],
   },
@@ -267,6 +272,7 @@ const navigationAreas: NavArea[] = [
       { name: "Inventory tables", href: "/data?tab=combined", icon: TableCellsIcon, shortcut: "g i", permission: "view_data" },
       { name: "Automation", href: "/fast-api-pipeline", icon: BoltIcon, permission: "run_pipeline" },
       { name: "Run history", href: "/fast-pipeline-history", icon: ClockIcon, permission: "run_pipeline" },
+      { name: "Change log", href: "/change-log", icon: ClipboardDocumentListIcon, permission: "view_change_log" },
       { name: "Stop sale", href: "/stop-sale", icon: EnvelopeIcon, permission: "manage_stop_sale" },
       { name: "BAR", href: "/bar-calculator", icon: ReceiptPercentIcon, permission: "push_dedge_bar" },
       { name: "Promotions", href: "/promotions", icon: TagIcon, permission: "view_promotions" },
