@@ -56,6 +56,7 @@ from selenium.common.exceptions import (
 
 from .bar_checkpoint import BarCheckpoint
 from . import bar_holds, device_auth
+from ...infrastructure import change_log
 
 from ...shared import log_queue
 from ...inventory.allocation_repository import load_allocation_rows
@@ -920,6 +921,13 @@ def update_bar(driver=None, username=None, password=None,
                                 room_record[day.strftime("%Y-%m-%d")] = bar_rate
                                 day += timedelta(days=1)
                         _write_last_applied(last_applied)
+                        for range_start, range_end in chunk:
+                            change_log.record(
+                                "bar", "push", f"{cfg['room_label']} set to {level_label} on D-EDGE",
+                                room=room_key, start=range_start, end=range_end,
+                                value=level_label, source="bar_update",
+                                details={"rate": bar_rate},
+                            )
                         log(driver, f"  Applied {level_label} to {cfg['room_label']} successfully")
                         total_applied += 1
                 processed += 1

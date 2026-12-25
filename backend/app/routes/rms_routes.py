@@ -8,7 +8,8 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, rms_forecast, upsell_desk, upsell_spotter, rms_online, rms_workspace
+from ..revenue import (booking_events, cancellations, group_simulator, rms_forecast, stay_controls,
+                       upsell_desk, upsell_spotter, rms_online, rms_workspace)
 
 bp = Blueprint('rms', __name__)
 
@@ -425,3 +426,64 @@ def record_upsell_outcome():
     except OSError as exc:
         return _error(f"Could not save the outcome: {exc}", 500)
     return jsonify({"status": "success", "outcome": record})
+
+
+@bp.route('/api/rms/stay-controls', methods=['GET'])
+def stay_control_suggestions():
+    """Suggested min stay / CTA / CTD per night (revenue/stay_controls.py).
+    Suggestions only - nothing is pushed to the channel manager."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = stay_controls.suggest(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/cancellations', methods=['GET'])
+def cancellation_history():
+    """How often bookings cancel, by channel / lead time / segment / market,
+    for reservations arriving in start..end (default: the last 365 days)."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = cancellations.history(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/cancellations/outlook', methods=['GET'])
+def cancellation_outlook():
+    """Expected cancellations among bookings on the books for the next `days` nights (default 30)."""
+    try:
+        days = int(request.args.get("days", cancellations.DEFAULT_OUTLOOK_DAYS))
+    except ValueError:
+        return _error("days must be a number", 400)
+    return jsonify({"status": "success", **cancellations.outlook(days)})
+
+
+@bp.route('/api/rms/group-simulation', methods=['GET'])
+def group_simulation():
+    """What-if for a group block: occupancy, ADR and room revenue with and
+    without the group, net of displaced FIT business (revenue/group_simulator.py).
+    Read-only, so the MCP can call it too. rooms is one number for every night,
+    or comma-separated per night."""
+    try:
+        arrival = date.fromisoformat(request.args["arrival"])
+        departure = date.fromisoformat(request.args["departure"])
+        raw_rooms = request.args["rooms"]
+        rooms = [int(r) for r in raw_rooms.split(",")] if "," in raw_rooms else int(raw_rooms)
+        rate = float(request.args["rate"])
+        ancillary = float(request.args.get("ancillary", 0) or 0)
+    except KeyError as exc:
+        return _error(f"Missing {exc.args[0]} (arrival, departure, rooms and rate are required)", 400)
+    except ValueError:
+        return _error("arrival/departure must be YYYY-MM-DD, rooms a number (or comma-separated "
+                      "per night) and rate/ancillary numbers", 400)
+    try:
+        result = group_simulator.simulate(arrival, departure, rooms, rate, ancillary_per_room_night=ancillary)
+    except group_simulator.SimulationError as exc:
+        return _error(str(exc), 400)
+    return jsonify({"status": "success", **result})

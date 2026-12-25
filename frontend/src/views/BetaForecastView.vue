@@ -51,6 +51,8 @@
       <p v-if="loadError" class="font-semibold text-rose-700">{{ loadError }}</p>
     </div>
 
+    <MonthEndLandingCard />
+
     <!-- Model health -->
     <div class="neu-card overflow-hidden">
       <div class="border-b border-slate-200 p-4">
@@ -542,6 +544,7 @@ import { QuestionMarkCircleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import axios from '../plugins/axios'
 import PageHeader from '../components/PageHeader.vue'
 import RmsSkeleton from '../components/RmsSkeleton.vue'
+import MonthEndLandingCard from '../components/MonthEndLandingCard.vue'
 
 function localIsoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

@@ -25,6 +25,43 @@
       </router-link>
     </header>
 
+    <div
+      v-if="syncAlert"
+      role="alert"
+      class="mt-6 flex flex-col gap-3 rounded-lg border px-4 py-3 text-sm sm:flex-row sm:items-start sm:justify-between"
+      :class="
+        syncAlert.reason === 'failed'
+          ? 'border-rose-200 bg-rose-50 text-rose-900'
+          : 'border-amber-200 bg-amber-50 text-amber-900'
+      "
+    >
+      <div class="flex min-w-0 gap-2">
+        <ExclamationTriangleIcon class="mt-0.5 h-4 w-4 flex-shrink-0" />
+        <div class="min-w-0">
+          <p class="font-medium">
+            {{
+              syncAlert.reason === "failed"
+                ? `The ${syncAlert.kind} booking sync failed${syncAlert.failedAt ? ` at ${timestamp(syncAlert.failedAt)}` : ""}`
+                : "Booking data hasn't synced in over a day"
+            }}
+          </p>
+          <p v-if="syncAlert.error" class="mt-1 break-words text-xs opacity-80">
+            {{ syncAlert.error }}
+          </p>
+          <p class="mt-1 text-xs opacity-80">
+            Last successful sync: {{ timestamp(syncAlert.lastSuccessfulSync) }}.
+            Pace, pickup and reports may be out of date.
+          </p>
+        </div>
+      </div>
+      <router-link
+        to="/rms?tab=data"
+        class="flex-shrink-0 text-xs font-medium underline"
+      >
+        Open Data &amp; settings
+      </router-link>
+    </div>
+
     <DailyRevenueBriefing />
 
     <!-- Live status -->
@@ -181,6 +218,8 @@
       </div>
     </section>
 
+    <CancellationOutlookCard />
+
     <!-- Reports and tools -->
     <section class="mt-10">
       <h2 class="text-xs font-medium uppercase tracking-widest text-slate-400">
@@ -229,9 +268,11 @@ import {
   ClockIcon,
   PresentationChartLineIcon,
   GlobeAltIcon,
+  ExclamationTriangleIcon,
 } from "@heroicons/vue/24/outline";
 import axios from "../plugins/axios";
 import DailyRevenueBriefing from "../components/DailyRevenueBriefing.vue";
+import CancellationOutlookCard from "../components/CancellationOutlookCard.vue";
 import { timestamp } from "../utils/rms";
 import {
   scheduleTone,
@@ -309,8 +350,21 @@ const sync = reactive({
   lastSuccessfulSync: null as string | null,
   stale: true,
   bookings: null as number | null,
+  running: false,
   coverageFrom: null as string | null,
+  alert: null as SyncAlert | null,
 });
+type SyncAlert = {
+  reason: "failed" | "stale";
+  kind: string | null;
+  error: string | null;
+  failedAt: string | null;
+  lastSuccessfulSync: string | null;
+};
+// Hidden while a sync is running, so a retry in progress doesn't flash the banner.
+const syncAlert = computed(() =>
+  sync.error || sync.running ? null : sync.alert,
+);
 const stopSale = reactive({
   loading: true,
   error: false,
@@ -390,6 +444,8 @@ const controller = refreshController(Object.keys(cards), async (key) => {
       sync.stale = data.stale;
       sync.bookings = data.bookings ?? null;
       sync.coverageFrom = data.coverageFrom;
+      sync.alert = data.alert ?? null;
+      sync.running = !!data.job?.running;
     } else {
       stopSale.count = Array.isArray(data.closures)
         ? data.closures.length
