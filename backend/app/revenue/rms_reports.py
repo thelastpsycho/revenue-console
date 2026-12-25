@@ -277,3 +277,123 @@ def build_reports(start, end, room_type=None, market_id=None, comparison='weekda
             'unavailable': [
                 {'report': 'Promotion effectiveness and net channel contribution', 'reason': 'Requires verified promotion mapping and commission/cost data; rate-plan production is available.'},
                 {'report': 'Audited actuals and forecast accuracy', 'reason': 'Requires verified final actuals and a history of forecast snapshots.'}]}
+
+
+def _month_windows(start, end):
+    """[(month 'YYYY-MM', window start, window end)] covering start..end,
+    each clipped to the range (so a partial first/last month stays partial)."""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    out, cur = [], first.replace(day=1)
+    while cur <= last:
+        nxt = (cur.replace(day=28) + timedelta(days=4)).replace(day=1)
+        out.append((cur.strftime('%Y-%m'), max(cur, first).isoformat(), min(nxt - timedelta(days=1), last).isoformat()))
+        cur = nxt
+    return out
+
+
+def _adr(m):
+    return m['revenue'] / m['idrRooms'] if m and m.get('idrRooms') else None
+
+
+def _change(cur, ref, key):
+    if ref is None or cur is None:
+        return None
+    return cur.get(key, 0) - (ref.get(key) or 0)
+
+
+@cached_report
+def segment_by_month(start, end, comparison='weekday', comparison_start=None):
+    """Market segment x month: room-nights, ADR and gross room revenue on the
+    books today, vs same time last year (STLY), vs how last year finished
+    (LY final) and vs the segment budget - plus each month's biggest drag and
+    biggest gain, so a soft month shows which segment is pulling it down.
+
+    Reuses the same grouping (_group_days, market dimension) and comparison
+    rules (comparison_date, as-of shift, quality flags) as build_reports().
+    LY final is the comparison period's books as of its own last night (or
+    yesterday, if that's later than today) - i.e. what it finished on,
+    ignoring post-stay corrections."""
+    from . import rms_budget
+    today_d = be._today()
+    today = today_d.isoformat()
+    settings = get_settings()
+    rules, fx_rate = settings['revenueRules'], settings['usdIdrRate']
+    windows = _month_windows(start, end)
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    cmp_first = be.comparison_date(first, comparison, comparison_start, start)
+    cmp_last = be.comparison_date(last, comparison, comparison_start, start)
+    history = be.version_history([(start, end), (cmp_first.isoformat(), cmp_last.isoformat())])
+    states = be.state_as_of(history, today)
+    with be._db_lock, be._db() as conn:
+        coverage = be._get_meta(conn, 'backfillFrom')
+    names = {str(r['market_id']): r.get('market') or str(r['market_id']) for versions in history.values()
+             for _, r in versions if r.get('market_id') is not None}
+    state_cache = {}
+
+    def states_at(as_of):
+        if as_of not in state_cache:
+            state_cache[as_of] = be.state_as_of(history, as_of)
+        return state_cache[as_of]
+
+    months = []
+    for month, ms, me in windows:
+        ms_d, me_d = date.fromisoformat(ms), date.fromisoformat(me)
+        cur = _group(states, ms, me, today, 'market', None, None, rules, fx_rate=fx_rate)
+        c_start = be.comparison_date(ms_d, comparison, comparison_start, start)
+        c_end = be.comparison_date(me_d, comparison, comparison_start, start)
+        # STLY: the comparison period as it stood the same number of days before it.
+        stly_as_of = (today_d - (ms_d - c_start)).isoformat()
+        stly_quality = be._quality(stly_as_of, coverage, history) if stly_as_of <= today else 'unavailable'
+        stly = (_group(states_at(stly_as_of), c_start.isoformat(), c_end.isoformat(), stly_as_of, 'market', None, None,
+                       rules, fx_rate=fx_rate) if stly_quality != 'unavailable' else None)
+        final_as_of = min(c_end, today_d - timedelta(days=1)).isoformat()
+        final_quality = be._quality(final_as_of, coverage, history) if c_end < today_d else 'unavailable'
+        final = (_group(states_at(final_as_of), c_start.isoformat(), c_end.isoformat(), final_as_of, 'market', None, None,
+                        rules, fx_rate=fx_rate) if final_quality != 'unavailable' else None)
+        budget = rms_budget.segment_totals(ms, me, basis='gross')
+        keys = set(cur) | set(stly or {}) | set(final or {}) | set(budget)
+        rows = []
+        for key in keys:
+            m = cur.get(key, _blank())
+            s = (stly or {}).get(key, _blank()) if stly is not None else None
+            f = (final or {}).get(key, _blank()) if final is not None else None
+            b = budget.get(key)
+            rows.append({
+                'id': key,
+                'name': names.get(key, 'Unassigned' if key == 'unassigned' else key),
+                'rooms': m['rooms'], 'revenue': m['revenue'], 'adr': _adr(m),
+                'stly': {'rooms': s['rooms'], 'revenue': s['revenue'], 'adr': _adr(s)} if s is not None else None,
+                'lyFinal': {'rooms': f['rooms'], 'revenue': f['revenue'], 'adr': _adr(f)} if f is not None else None,
+                'budget': {'rooms': b['rooms'], 'revenue': b['revenue'],
+                           'adr': b['revenue'] / b['rooms'] if b.get('rooms') else None} if b else None,
+                'vsStly': {'rooms': _change(m, s, 'rooms'), 'revenue': _change(m, s, 'revenue')} if s is not None else None,
+                'vsBudget': {'rooms': _change(m, b, 'rooms'), 'revenue': _change(m, b, 'revenue')} if b else None,
+            })
+        rows.sort(key=lambda r: (-(r['revenue'] or 0), r['name']))
+
+        def extreme(field, pick):
+            cands = [r for r in rows if r[field] and r[field]['revenue'] is not None]
+            if not cands:
+                return None
+            r = pick(cands, key=lambda x: x[field]['revenue'])
+            if (pick is min and r[field]['revenue'] >= 0) or (pick is max and r[field]['revenue'] <= 0):
+                return None
+            return {'id': r['id'], 'name': r['name'], 'revenue': r[field]['revenue'], 'rooms': r[field]['rooms']}
+
+        def total(part):
+            return {k: sum((r[part] or {}).get(k) or 0 for r in rows) for k in ('rooms', 'revenue')}
+        tot_cur = {'rooms': sum(r['rooms'] for r in rows), 'revenue': sum(r['revenue'] for r in rows)}
+        months.append({
+            'month': month, 'start': ms, 'end': me, 'partial': ms_d.day != 1 or (me_d + timedelta(days=1)).day != 1,
+            'stlyQuality': stly_quality, 'lyFinalQuality': final_quality, 'hasBudget': bool(budget),
+            'total': tot_cur,
+            'totalStly': total('stly') if stly is not None else None,
+            'totalLyFinal': total('lyFinal') if final is not None else None,
+            'totalBudget': total('budget') if budget else None,
+            'segments': rows,
+            'biggestDragVsStly': extreme('vsStly', min), 'biggestGainVsStly': extreme('vsStly', max),
+            'biggestDragVsBudget': extreme('vsBudget', min), 'biggestGainVsBudget': extreme('vsBudget', max),
+        })
+    return {'start': start, 'end': end, 'comparison': comparison, 'quality': be._quality(today, coverage, history),
+            'months': months,
+            'basis': 'Gross room revenue in IDR (USD converted at the configured rate); ADR over IDR-priced room-nights.'}

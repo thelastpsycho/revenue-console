@@ -21,6 +21,7 @@ const RmsOnlineView = () => import("./views/RmsOnlineView.vue");
 const RmsPickupView = () => import("./views/RmsPickupView.vue");
 const RmsCompanyAnalyticsView = () => import("./views/RmsCompanyAnalyticsView.vue");
 const RmsNationalityAnalyticsView = () => import("./views/RmsNationalityAnalyticsView.vue");
+const RmsSegmentAnalysisView = () => import("./views/RmsSegmentAnalysisView.vue");
 const UpsellSpotterView = () => import("./views/UpsellSpotterView.vue");
 const RmsCancellationsView = () => import("./views/RmsCancellationsView.vue");
 const RmsGroupSimulatorView = () => import("./views/RmsGroupSimulatorView.vue");
@@ -308,6 +309,16 @@ const router = createRouter({
         title: "Nationality Analytics",
         description:
           "Length of stay, company, booking behaviour, pace & pickups and production by guest nationality.",
+        permission: "view_rms",
+      },
+    },
+    {
+      path: "/rms/segment-analysis",
+      name: "rms-segment-analysis",
+      component: RmsSegmentAnalysisView,
+      meta: {
+        title: "Segment analysis",
+        description: "Each market segment month by month vs last year and budget - which segment is dragging a month down.",
         permission: "view_rms",
       },
     },

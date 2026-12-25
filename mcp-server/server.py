@@ -417,6 +417,21 @@ def build_server(client: ConsoleClient) -> MCPServer:
         return {"updated_at": body.get("updated_at"), "rows": _by_date(body.get("data", []), start, end)}
 
     @mcp.tool(annotations=READ_ONLY)
+    async def get_segment_analysis(ctx: Context, start: str | None = None, end: str | None = None,
+                                   comparison: str = "weekday") -> dict[str, Any]:
+        """Market segment x month (corporate, government, wholesale, online, MICE...): room-nights,
+        ADR and GROSS room revenue (IDR) on the books, vs same time last year (stly), vs how last
+        year finished (lyFinal) and vs the segment budget, with each month's biggest drag and gain
+        vs last year and vs budget - use it to say which segment is pulling a month down.
+        start/end YYYY-MM-DD (default: this month + ~5 months, max 366 days); comparison weekday
+        (default, same weekday last year) or calendar. Respect each month's stlyQuality /
+        lyFinalQuality flags (estimated or unavailable comparisons must be said so). Occupancy is
+        NOT in this tool - use get_occupancy for that."""
+        _check_range(start, end)
+        return await client.get("/api/rms/segments/monthly", {"start": start, "end": end, "comparison": comparison},
+                                auth=_forwarded_auth(ctx))
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_upsell_opportunities(ctx: Context, days: int = 7, price_share_pct: float = 50,
                                        full_at_pct: float = 85, target_max_fill_pct: float = 85) -> dict[str, Any]:
         """Paid room-upgrade opportunities for the next `days` nights (1-30), from the console's
