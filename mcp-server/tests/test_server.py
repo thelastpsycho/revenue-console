@@ -48,6 +48,9 @@ class FakeBackend:
         if path == "/api/rms/what-changed":
             return httpx.Response(200, json={"status": "success", "summary": ["No change"],
                                              "echo": dict(request.url.params)})
+        if path == "/api/rms/group-simulation":
+            return httpx.Response(200, json={"status": "success", "summary": {"verdict": "take"},
+                                             "echo": dict(request.url.params)})
         if path == "/api/rms/briefing":
             return httpx.Response(200, json={"status": "success", "today": "2026-10-23", "periods": [],
                                              "caller": request.headers.get("Authorization")})
@@ -153,6 +156,21 @@ async def test_what_changed_forwards_the_window():
         week = payload(await c.call_tool("get_what_changed", {"since": "2027-01-03", "months": 3}))
     assert default["echo"] == {"days": "1", "months": "6"}
     assert week["echo"]["since"] == "2027-01-03" and week["echo"]["months"] == "3"
+
+
+@pytest.mark.anyio
+async def test_simulate_group_forwards_the_block_to_the_backend():
+    backend, mcp = make()
+    async with Client(mcp) as c:
+        data = payload(await c.call_tool("simulate_group", {
+            "arrival": "2027-03-21", "departure": "2027-03-25", "rooms": [25, 25, 25, 20], "rate": 1850000}))
+        flat = payload(await c.call_tool("simulate_group", {
+            "arrival": "2027-03-21", "departure": "2027-03-23", "rooms": 18, "rate": 1850000,
+            "ancillary_per_room_night": 550000}))
+    assert data["summary"]["verdict"] == "take"
+    assert data["echo"] == {"arrival": "2027-03-21", "departure": "2027-03-25", "rooms": "25,25,25,20",
+                            "rate": "1850000.0"}
+    assert flat["echo"]["rooms"] == "18" and flat["echo"]["ancillary"] == "550000.0"
 
 
 def test_instructions_make_pms_occupancy_the_rule():

@@ -8,7 +8,8 @@ import time
 
 from ..accounts.permissions import require_permission
 from ..integrations.pms.fast_allotment_updater import LABEL_BY_CHECKBOX_VALUE
-from ..revenue import booking_events, rms_forecast, rms_online, rms_workspace
+from ..revenue import (booking_events, cancellations, group_simulator, rms_forecast, stay_controls,
+                       upsell_desk, upsell_spotter, rms_online, rms_workspace)
 
 bp = Blueprint('rms', __name__)
 
@@ -384,4 +385,141 @@ def what_changed():
         result = wc.compute(days=days, since=since, months=months)
     except ValueError as exc:
         return _error(str(exc) or "since must be YYYY-MM-DD and days/months numbers", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/segments/monthly', methods=['GET'])
+def segment_analysis():
+    """Market segment x month: on the books vs STLY, LY final and segment
+    budget, with each month's biggest drag/gain (rms_reports.segment_by_month)."""
+    from ..revenue.rms_reports import segment_by_month
+    try:
+        today = booking_events._today()
+        start = _date_arg('start', today.replace(day=1))
+        end = _date_arg('end', start + timedelta(days=150))
+        if end < start or (end - start).days >= MAX_PACE_DAYS:
+            raise ValueError('Choose a valid range of at most 366 days')
+        comparison = request.args.get('comparison', 'weekday')
+        result = segment_by_month(start.isoformat(), end.isoformat(), comparison=comparison,
+                                  comparison_start=request.args.get('comparisonStart') or None)
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 400)
+    return jsonify({'status': 'success', **result})
+
+
+@bp.route('/api/rms/upsell', methods=['GET'])
+def upsell_opportunities():
+    """Paid-upgrade opportunities for the next `days` nights (revenue/upsell_spotter.py).
+    Read-only; shaped for the MCP and, later, the pre-arrival concierge chat."""
+    from ..stop_sale.rules import InventoryUnavailable
+    try:
+        result = upsell_spotter.opportunities(
+            days=int(request.args.get("days", upsell_spotter.DEFAULT_DAYS)),
+            price_share=float(request.args.get("share", upsell_spotter.DEFAULT_PRICE_SHARE)),
+            full_at=float(request.args.get("fullAt", upsell_spotter.DEFAULT_FULL_AT)),
+            target_max_fill=float(request.args.get("targetMaxFill", upsell_spotter.DEFAULT_TARGET_MAX_FILL)),
+        )
+    except upsell_spotter.UpsellError as exc:
+        return _error(str(exc), 400)
+    except ValueError:
+        return _error("days, share, fullAt and targetMaxFill must be numbers", 400)
+    except InventoryUnavailable as exc:
+        return _error(str(exc), 503)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/upsell/arrivals', methods=['GET'])
+def upsell_arrivals():
+    """Front-office list: today's (or `date`'s) arrivals to pitch an upgrade to,
+    with asking/floor prices and any recorded outcome. Read-only, so a reminder
+    or the MCP can fetch it."""
+    from ..stop_sale.rules import InventoryUnavailable
+    try:
+        result = upsell_desk.arrivals(
+            request.args.get("date") or None,
+            asking_share=float(request.args.get("asking", upsell_desk.DEFAULT_ASKING_SHARE)),
+            floor_share=float(request.args.get("floor", upsell_desk.DEFAULT_FLOOR_SHARE)),
+            full_at=float(request.args.get("fullAt", upsell_spotter.DEFAULT_FULL_AT)),
+            target_max_fill=float(request.args.get("targetMaxFill", upsell_spotter.DEFAULT_TARGET_MAX_FILL)),
+        )
+    except upsell_spotter.UpsellError as exc:
+        return _error(str(exc), 400)
+    except ValueError:
+        return _error("date must be YYYY-MM-DD and asking/floor/fullAt/targetMaxFill numbers", 400)
+    except InventoryUnavailable as exc:
+        return _error(str(exc), 503)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/upsell/outcomes', methods=['POST'])
+@require_permission('record_upsell_outcomes')
+def record_upsell_outcome():
+    data = request.get_json(silent=True) or {}
+    try:
+        record = upsell_desk.record_outcome(data, recorded_by=(getattr(g, "current_user", None) or {}).get("username"))
+    except upsell_desk.OutcomeError as exc:
+        return _error(str(exc), 400)
+    except OSError as exc:
+        return _error(f"Could not save the outcome: {exc}", 500)
+    return jsonify({"status": "success", "outcome": record})
+
+
+@bp.route('/api/rms/stay-controls', methods=['GET'])
+def stay_control_suggestions():
+    """Suggested min stay / CTA / CTD per night (revenue/stay_controls.py).
+    Suggestions only - nothing is pushed to the channel manager."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = stay_controls.suggest(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/cancellations', methods=['GET'])
+def cancellation_history():
+    """How often bookings cancel, by channel / lead time / segment / market,
+    for reservations arriving in start..end (default: the last 365 days)."""
+    try:
+        start = _date_arg("start", None)
+        end = _date_arg("end", None)
+        result = cancellations.history(start, end)
+    except ValueError as exc:
+        return _error(str(exc) or "start/end must be YYYY-MM-DD", 400)
+    return jsonify({"status": "success", **result})
+
+
+@bp.route('/api/rms/cancellations/outlook', methods=['GET'])
+def cancellation_outlook():
+    """Expected cancellations among bookings on the books for the next `days` nights (default 30)."""
+    try:
+        days = int(request.args.get("days", cancellations.DEFAULT_OUTLOOK_DAYS))
+    except ValueError:
+        return _error("days must be a number", 400)
+    return jsonify({"status": "success", **cancellations.outlook(days)})
+
+
+@bp.route('/api/rms/group-simulation', methods=['GET'])
+def group_simulation():
+    """What-if for a group block: occupancy, ADR and room revenue with and
+    without the group, net of displaced FIT business (revenue/group_simulator.py).
+    Read-only, so the MCP can call it too. rooms is one number for every night,
+    or comma-separated per night."""
+    try:
+        arrival = date.fromisoformat(request.args["arrival"])
+        departure = date.fromisoformat(request.args["departure"])
+        raw_rooms = request.args["rooms"]
+        rooms = [int(r) for r in raw_rooms.split(",")] if "," in raw_rooms else int(raw_rooms)
+        rate = float(request.args["rate"])
+        ancillary = float(request.args.get("ancillary", 0) or 0)
+    except KeyError as exc:
+        return _error(f"Missing {exc.args[0]} (arrival, departure, rooms and rate are required)", 400)
+    except ValueError:
+        return _error("arrival/departure must be YYYY-MM-DD, rooms a number (or comma-separated "
+                      "per night) and rate/ancillary numbers", 400)
+    try:
+        result = group_simulator.simulate(arrival, departure, rooms, rate, ancillary_per_room_night=ancillary)
+    except group_simulator.SimulationError as exc:
+        return _error(str(exc), 400)
     return jsonify({"status": "success", **result})
